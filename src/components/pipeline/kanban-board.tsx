@@ -1,0 +1,205 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { ChevronLeft, ChevronRight, Clock } from "lucide-react";
+import { cn, daysSince, fmtMoneyCompact, fmtPctChange, fmtPrice, trendClass } from "@/lib/format";
+import { STAGES, stageIndex } from "@/lib/stages";
+import type { Prospect, StageId } from "@/lib/types";
+import { PriorityBadge } from "@/components/ui/badge";
+
+const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
+
+export function KanbanBoard({
+  prospects,
+  onMove,
+}: {
+  prospects: Prospect[];
+  onMove: (id: string, stage: StageId) => void;
+}) {
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overStage, setOverStage] = useState<StageId | null>(null);
+
+  return (
+    <div className="flex min-h-[calc(100vh-10rem)] gap-3 overflow-x-auto pb-4">
+      {STAGES.map((stage) => {
+        const items = prospects
+          .filter((p) => p.stage === stage.id)
+          .sort(
+            (a, b) =>
+              PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || b.updatedAt.localeCompare(a.updatedAt),
+          );
+        const total = items.reduce((s, p) => s + (p.targetRaiseUsd ?? 0), 0);
+        const isOver = overStage === stage.id && dragId !== null;
+
+        return (
+          <section
+            key={stage.id}
+            aria-label={stage.label}
+            className={cn(
+              "flex w-72 shrink-0 flex-col rounded-xl border bg-panel/60 transition-colors",
+              isOver ? "border-info bg-info/5" : "border-line",
+              stage.kind === "terminal" && "opacity-80",
+            )}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              setOverStage(stage.id);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) setOverStage(null);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const id = e.dataTransfer.getData("text/plain");
+              setOverStage(null);
+              setDragId(null);
+              if (id) onMove(id, stage.id);
+            }}
+          >
+            <header className="border-b border-line px-3.5 py-3" title={stage.description}>
+              <div className="flex items-center gap-2">
+                <span className="grid size-5 place-items-center rounded bg-panel-3 text-[11px] font-bold text-muted">
+                  {stageIndex(stage.id) + 1}
+                </span>
+                <h3 className="truncate text-sm font-semibold">{stage.label}</h3>
+                <span className="ml-auto rounded-full bg-panel-3 px-2 text-xs font-semibold text-muted">
+                  {items.length}
+                </span>
+              </div>
+              <div className="mt-1 truncate text-xs text-faint">
+                {total > 0 ? `${fmtMoneyCompact(total)} target` : stage.description}
+              </div>
+            </header>
+
+            <div className="flex min-h-32 flex-1 flex-col gap-2 p-2">
+              {items.map((p) => (
+                <ProspectCard
+                  key={p.id}
+                  prospect={p}
+                  dragging={dragId === p.id}
+                  onDragStart={() => setDragId(p.id)}
+                  onDragEnd={() => {
+                    setDragId(null);
+                    setOverStage(null);
+                  }}
+                  onMove={onMove}
+                />
+              ))}
+              {items.length === 0 && (
+                <div className="grid flex-1 place-items-center rounded-lg border border-dashed border-line text-xs text-faint">
+                  Drop here
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function ProspectCard({
+  prospect: p,
+  dragging,
+  onDragStart,
+  onDragEnd,
+  onMove,
+}: {
+  prospect: Prospect;
+  dragging: boolean;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  onMove: (id: string, stage: StageId) => void;
+}) {
+  const idx = stageIndex(p.stage);
+  const prev = STAGES[idx - 1];
+  const next = STAGES[idx + 1];
+  const s = p.snapshot;
+  const days = daysSince(p.stageChangedAt);
+
+  return (
+    <article
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData("text/plain", p.id);
+        e.dataTransfer.effectAllowed = "move";
+        onDragStart();
+      }}
+      onDragEnd={onDragEnd}
+      className={cn(
+        "group cursor-grab rounded-lg border border-line bg-panel-2 p-3 transition-all hover:border-line-strong active:cursor-grabbing",
+        dragging && "opacity-40",
+      )}
+    >
+      <div className="flex items-center gap-2">
+        <Link
+          href={`/companies/${encodeURIComponent(p.ticker)}`}
+          className="font-mono text-sm font-bold hover:text-info"
+          draggable={false}
+        >
+          {p.ticker}
+        </Link>
+        <PriorityBadge priority={p.priority} />
+        {s?.changePercent != null && (
+          <span className={cn("ml-auto text-xs font-semibold", trendClass(s.changePercent))}>
+            {fmtPctChange(s.changePercent)}
+          </span>
+        )}
+      </div>
+      <div className="mt-0.5 truncate text-[13px] text-muted" title={p.name}>
+        {p.name}
+      </div>
+
+      <div className="mt-2.5 grid grid-cols-3 gap-2 text-xs">
+        <div>
+          <div className="text-faint">Price</div>
+          <div className="font-semibold">{fmtPrice(s?.price, s?.currency ?? "USD")}</div>
+        </div>
+        <div>
+          <div className="text-faint">Mkt cap</div>
+          <div className="font-semibold">{fmtMoneyCompact(s?.marketCap)}</div>
+        </div>
+        <div>
+          <div className="text-faint">Target</div>
+          <div className="font-semibold">{fmtMoneyCompact(p.targetRaiseUsd)}</div>
+        </div>
+      </div>
+
+      {p.tags.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {p.tags.slice(0, 4).map((t) => (
+            <span key={t} className="rounded bg-panel-3 px-1.5 py-0.5 text-[11px] text-muted">
+              {t}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-2.5 flex items-center gap-1 border-t border-line pt-2 text-xs text-faint">
+        <Clock className="size-3" />
+        <span title="Days in this stage">{days === 0 ? "Today" : `${days}d in stage`}</span>
+        <div className="ml-auto flex opacity-60 transition-opacity group-hover:opacity-100">
+          <button
+            className="btn btn-ghost h-6! px-1!"
+            disabled={!prev}
+            onClick={() => prev && onMove(p.id, prev.id)}
+            aria-label={prev ? `Move back to ${prev.label}` : "First stage"}
+            title={prev ? `← ${prev.label}` : undefined}
+          >
+            <ChevronLeft className="size-4" />
+          </button>
+          <button
+            className="btn btn-ghost h-6! px-1!"
+            disabled={!next}
+            onClick={() => next && onMove(p.id, next.id)}
+            aria-label={next ? `Advance to ${next.label}` : "Last stage"}
+            title={next ? `${next.label} →` : undefined}
+          >
+            <ChevronRight className="size-4" />
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}

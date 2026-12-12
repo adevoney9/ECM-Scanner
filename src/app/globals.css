@@ -1,0 +1,189 @@
+@import "tailwindcss";
+
+/*
+ * Dark, Streamlit-inspired theme: near-black canvas, flat panels,
+ * a single red accent, green/red deltas, light-blue chart ink.
+ */
+@theme {
+  --color-bg: #0e1117;
+  --color-panel: #151922;
+  --color-panel-2: #1c212c;
+  --color-panel-3: #252b38;
+  --color-line: #262c38;
+  --color-line-strong: #343b4a;
+  --color-text: #f5f6f8;
+  --color-muted: #9aa2b4;
+  --color-faint: #687083;
+  --color-accent: #ff4b4b;
+  --color-accent-hover: #ff6a6a;
+  --color-up: #21c354;
+  --color-down: #ff5a5f;
+  --color-warn: #f2b84b;
+  --color-info: #5aa9ff;
+  --color-chart: #5aa9ff;
+
+  --font-sans: var(--font-source-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  body {
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-feature-settings: "tnum" 1;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-info);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .card {
+    background: var(--color-panel);
+    border: 1px solid var(--color-line);
+    border-radius: 0.875rem;
+  }
+  .eyebrow {
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    height: 2.25rem;
+    padding: 0 0.875rem;
+    border-radius: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
+    transition:
+      background-color 120ms,
+      border-color 120ms,
+      color 120ms;
+    cursor: pointer;
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .btn-sm {
+    height: 1.875rem;
+    padding: 0 0.625rem;
+    font-size: 0.8125rem;
+  }
+  .btn-primary {
+    background: var(--color-accent);
+    color: white;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--color-accent-hover);
+  }
+  .btn-secondary {
+    background: var(--color-panel-2);
+    border: 1px solid var(--color-line-strong);
+    color: var(--color-text);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background: var(--color-panel-3);
+  }
+  .btn-ghost {
+    color: var(--color-muted);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--color-panel-2);
+    color: var(--color-text);
+  }
+  .input {
+    height: 2.25rem;
+    width: 100%;
+    padding: 0 0.75rem;
+    border-radius: 0.5rem;
+    background: var(--color-panel-2);
+    border: 1px solid var(--color-line-strong);
+    color: var(--color-text);
+    font-size: 0.875rem;
+    transition: border-color 120ms;
+  }
+  textarea.input {
+    height: auto;
+    padding: 0.5rem 0.75rem;
+  }
+  .input::placeholder {
+    color: var(--color-faint);
+  }
+  .input:focus {
+    outline: none;
+    border-color: var(--color-info);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    height: 1.75rem;
+    padding: 0 0.7rem;
+    border-radius: 999px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--color-muted);
+    border: 1px solid var(--color-line-strong);
+    transition: all 120ms;
+    cursor: pointer;
+  }
+  .chip:hover {
+    color: var(--color-text);
+  }
+  .chip[data-active="true"] {
+    color: var(--color-text);
+    background: var(--color-panel-3);
+    border-color: var(--color-faint);
+  }
+  .data-table {
+    width: 100%;
+    font-size: 0.875rem;
+  }
+  .data-table th {
+    text-align: left;
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--color-line);
+    position: sticky;
+    top: 0;
+    background: var(--color-panel);
+  }
+  .data-table td {
+    padding: 0.55rem 0.75rem;
+    border-bottom: 1px solid var(--color-line);
+    vertical-align: middle;
+  }
+  .data-table tbody tr:hover {
+    background: var(--color-panel-2);
+  }
+}
+
+@utility text-up {
+  color: var(--color-up);
+}
+@utility text-down {
+  color: var(--color-down);
+}

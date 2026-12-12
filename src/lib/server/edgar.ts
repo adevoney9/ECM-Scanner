@@ -1,0 +1,366 @@
+import type {
+  EdgarCompany,
+  EdgarMetrics,
+  EdgarSignals,
+  FactValue,
+  FilingRef,
+  FullTextHit,
+  FullTextResults,
+  TickerMatch,
+} from "@/lib/types";
+import { htmlToText } from "./html-to-text";
+import { cached, num, str, UserFacingError } from "./http";
+
+/**
+ * SEC EDGAR public APIs (no key needed).
+ * SEC rules: identify yourself with a User-Agent and stay under 10 requests/second.
+ * https://www.sec.gov/search-filings/edgar-application-programming-interfaces
+ */
+
+const MIN_INTERVAL_MS = 125; // ≈ 8 requests/second, safely under the SEC limit
+
+const g = globalThis as unknown as { __secNext?: number };
+
+async function throttle(): Promise<void> {
+  const now = Date.now();
+  const slot = Math.max(now, g.__secNext ?? 0);
+  g.__secNext = slot + MIN_INTERVAL_MS;
+  if (slot > now) await new Promise((r) => setTimeout(r, slot - now));
+}
+
+function userAgent(): string {
+  const ua = process.env.SEC_USER_AGENT?.trim();
+  if (!ua) {
+    throw new UserFacingError(
+      'SEC_USER_AGENT is not set. Add a line like SEC_USER_AGENT="ECM Scanner you@example.com" to .env.local and restart the dev server.',
+      500,
+    );
+  }
+  return ua;
+}
+
+async function secFetch(url: string): Promise<Response> {
+  const headers = { "User-Agent": userAgent(), Accept: "application/json, text/html;q=0.9, */*;q=0.8" };
+  await throttle();
+  const res = await fetch(url, { headers, cache: "no-store" });
+  if (res.status === 404) throw new UserFacingError("Not found on SEC EDGAR.", 404);
+  if (res.status === 403) {
+    throw new UserFacingError(
+      "SEC EDGAR refused the request (403). Check that SEC_USER_AGENT contains a name and a real email address.",
+      502,
+    );
+  }
+  if (res.status === 429) throw new UserFacingError("SEC EDGAR rate limit hit. Wait a few seconds and retry.", 429);
+  if (!res.ok) throw new UserFacingError(`SEC EDGAR returned ${res.status} for ${url}`, 502);
+  return res;
+}
+
+async function secJson<T>(url: string): Promise<T> {
+  return (await secFetch(url)).json() as Promise<T>;
+}
+
+export const padCik = (cik: string | number): string => String(cik).replace(/\D/g, "").padStart(10, "0");
+
+export function filingUrl(cik: string, accession: string, document: string): string {
+  return `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${accession.replace(/-/g, "")}/${document}`;
+}
+
+// ---------- ticker ↔ CIK ----------
+
+interface TickerFileRow {
+  cik_str: number;
+  ticker: string;
+  title: string;
+}
+
+function getTickerList(): Promise<TickerMatch[]> {
+  return cached("sec:tickers", 24 * 3_600_000, async () => {
+    const raw = await secJson<Record<string, TickerFileRow>>("https://www.sec.gov/files/company_tickers.json");
+    return Object.values(raw).map((r) => ({ ticker: r.ticker.toUpperCase(), name: r.title, cik: padCik(r.cik_str) }));
+  });
+}
+
+export async function lookupTicker(ticker: string): Promise<TickerMatch | null> {
+  const t = ticker.trim().toUpperCase().replace(".", "-");
+  const list = await getTickerList();
+  return list.find((r) => r.ticker === t) ?? null;
+}
+
+/** Autocomplete over SEC-registered tickers and company names. */
+export async function searchTickers(query: string, limit = 10): Promise<TickerMatch[]> {
+  const q = query.trim().toUpperCase();
+  if (!q) return [];
+  const list = await getTickerList();
+  const exact = list.filter((r) => r.ticker === q);
+  const prefix = list.filter((r) => r.ticker !== q && r.ticker.startsWith(q));
+  const name = list.filter((r) => !r.ticker.startsWith(q) && r.name.toUpperCase().includes(q));
+  return [...exact, ...prefix, ...name].slice(0, limit);
+}
+
+// ---------- submissions (company profile + filing index) ----------
+
+interface Submissions {
+  cik: string;
+  name: string;
+  tickers: string[];
+  exchanges: string[];
+  sic: string;
+  sicDescription: string;
+  category: string;
+  stateOfIncorporation: string;
+  fiscalYearEnd: string;
+  filings: {
+    recent: {
+      accessionNumber: string[];
+      filingDate: string[];
+      reportDate: string[];
+      form: string[];
+      primaryDocument: string[];
+      primaryDocDescription: string[];
+    };
+  };
+}
+
+function toFilings(cik: string, sub: Submissions): FilingRef[] {
+  const r = sub.filings.recent;
+  return r.accessionNumber.map((accession, i) => ({
+    accession,
+    form: r.form[i],
+    filingDate: r.filingDate[i],
+    reportDate: str(r.reportDate[i]),
+    primaryDocument: r.primaryDocument[i],
+    description: str(r.primaryDocDescription[i]),
+    url: r.primaryDocument[i]
+      ? filingUrl(cik, accession, r.primaryDocument[i])
+      : `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${accession.replace(/-/g, "")}/`,
+  }));
+}
+
+function buildSignals(filings: FilingRef[]): EdgarSignals {
+  const first = (pred: (f: FilingRef) => boolean) => filings.find(pred) ?? null; // newest first
+  const yearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
+  return {
+    lastShelf: first((f) => /^S-3/.test(f.form)),
+    lastProspectusSupplement: first((f) => /^424B/.test(f.form)),
+    prospectusSupplements12m: filings.filter((f) => /^424B/.test(f.form) && f.filingDate >= yearAgo).length,
+    lastAnnual: first((f) => f.form === "10-K" || f.form === "20-F" || f.form === "40-F"),
+    lastQuarterly: first((f) => f.form === "10-Q"),
+  };
+}
+
+// ---------- XBRL company facts ----------
+
+interface FactPoint {
+  start?: string;
+  end: string;
+  val: number;
+  form?: string;
+  filed?: string;
+}
+interface CompanyFacts {
+  facts: Record<string, Record<string, { units: Record<string, FactPoint[]> }>>;
+}
+
+function points(facts: CompanyFacts, taxonomy: string, concepts: string[], unit = "USD"): FactPoint[] {
+  for (const c of concepts) {
+    const pts = facts.facts[taxonomy]?.[c]?.units[unit];
+    if (pts?.length) return pts;
+  }
+  return [];
+}
+
+const durationMonths = (p: FactPoint): number =>
+  p.start ? (new Date(p.end).getTime() - new Date(p.start).getTime()) / (30.44 * 86_400_000) : 0;
+
+/** Most recent value; for duration facts, prefer the longest period ending on that date. */
+function latest(pts: FactPoint[], kind: "instant" | "duration" = "instant"): FactPoint | null {
+  const usable = pts.filter((p) => (kind === "duration" ? !!p.start : true));
+  if (!usable.length) return null;
+  return usable.reduce((best, p) => {
+    if (p.end > best.end) return p;
+    if (p.end === best.end && durationMonths(p) > durationMonths(best)) return p;
+    if (p.end === best.end && (p.filed ?? "") > (best.filed ?? "")) return p;
+    return best;
+  });
+}
+
+const STALE_AFTER_MS = 2 * 365 * 86_400_000;
+
+/** Drops values older than two years: a company that stopped reporting a concept shouldn't show it as current. */
+const toFact = (p: FactPoint | null): FactValue | null =>
+  p && Date.now() - new Date(p.end).getTime() < STALE_AFTER_MS
+    ? { value: p.val, asOf: p.end, form: p.form ?? null, filed: p.filed ?? null }
+    : null;
+
+function buildMetrics(facts: CompanyFacts): EdgarMetrics {
+  const cashPoint = latest(
+    points(facts, "us-gaap", [
+      "CashCashEquivalentsAndShortTermInvestments",
+      "CashAndCashEquivalentsAtCarryingValue",
+      "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+    ]),
+  );
+  const cash = toFact(cashPoint) ? cashPoint : null;
+  // Operating cash flow is reported year-to-date; normalise to a monthly rate.
+  const ocfPoint = latest(
+    points(facts, "us-gaap", [
+      "NetCashProvidedByUsedInOperatingActivities",
+      "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+    ]),
+    "duration",
+  );
+  const ocf = toFact(ocfPoint) ? ocfPoint : null;
+  const months = ocf ? durationMonths(ocf) : 0;
+  const monthlyFlow = ocf && months >= 2 ? ocf.val / months : null;
+  const monthlyBurn = monthlyFlow != null && monthlyFlow < 0 ? -monthlyFlow : monthlyFlow != null ? 0 : null;
+  const runway = cash && monthlyBurn ? cash.val / monthlyBurn : null;
+
+  return {
+    publicFloat: toFact(latest(points(facts, "dei", ["EntityPublicFloat"]))),
+    sharesOutstanding: toFact(latest(points(facts, "dei", ["EntityCommonStockSharesOutstanding"], "shares"))),
+    cash: toFact(cash),
+    monthlyOperatingBurn: monthlyBurn,
+    burnPeriod: ocf?.start ? { start: ocf.start, end: ocf.end } : null,
+    runwayMonths: runway,
+    revenue: toFact(
+      latest(
+        points(facts, "us-gaap", ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"]),
+        "duration",
+      ),
+    ),
+    netIncome: toFact(latest(points(facts, "us-gaap", ["NetIncomeLoss", "ProfitLoss"]), "duration")),
+    stockholdersEquity: toFact(
+      latest(
+        points(facts, "us-gaap", [
+          "StockholdersEquity",
+          "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+        ]),
+      ),
+    ),
+  };
+}
+
+// ---------- public API ----------
+
+export async function getCompany(tickerOrCik: string): Promise<EdgarCompany> {
+  let cik: string;
+  if (/^\d+$/.test(tickerOrCik)) {
+    cik = padCik(tickerOrCik);
+  } else {
+    const match = await lookupTicker(tickerOrCik);
+    if (!match) {
+      throw new UserFacingError(
+        `"${tickerOrCik.toUpperCase()}" is not in the SEC ticker list. ETFs, indices and non-SEC registrants have no EDGAR filings.`,
+        404,
+      );
+    }
+    cik = match.cik;
+  }
+
+  return cached(`sec:company:${cik}`, 10 * 60_000, async () => {
+    const [sub, facts] = await Promise.all([
+      secJson<Submissions>(`https://data.sec.gov/submissions/CIK${cik}.json`),
+      // Some registrants (e.g. new or foreign filers) have no XBRL facts.
+      secJson<CompanyFacts>(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`).catch(() => null),
+    ]);
+    const filings = toFilings(cik, sub);
+    return {
+      cik,
+      name: sub.name,
+      tickers: sub.tickers ?? [],
+      exchanges: (sub.exchanges ?? []).filter(Boolean),
+      sic: str(sub.sic),
+      sicDescription: str(sub.sicDescription),
+      filerCategory: str(sub.category)?.replace(/<br\s*\/?>/gi, " · ") ?? null,
+      stateOfIncorporation: str(sub.stateOfIncorporation),
+      fiscalYearEnd: str(sub.fiscalYearEnd),
+      edgarUrl: `https://www.sec.gov/edgar/browse/?CIK=${Number(cik)}`,
+      filings,
+      metrics: facts ? buildMetrics(facts) : null,
+      signals: buildSignals(filings),
+    };
+  });
+}
+
+/** Download a filing document and convert it to plain text for analysis. */
+export async function getFilingText(cik: string, accession: string, document: string): Promise<string> {
+  if (!/^[\w.\-]+$/.test(document) || !/^[\d-]+$/.test(accession)) {
+    throw new UserFacingError("Invalid filing reference.", 400);
+  }
+  const url = filingUrl(cik, accession, document);
+  return cached(`sec:doc:${url}`, 30 * 60_000, async () => {
+    const res = await secFetch(url);
+    const type = res.headers.get("content-type") ?? "";
+    if (type.includes("pdf") || /\.pdf$/i.test(document)) {
+      throw new UserFacingError("This filing's main document is a PDF; only HTML/text filings can be scanned.", 415);
+    }
+    const body = await res.text();
+    const text = /\.txt$/i.test(document) && !/<html/i.test(body.slice(0, 2000)) ? body : htmlToText(body);
+    if (text.length < 200) throw new UserFacingError("The filing document is empty or unreadable.", 422);
+    return text;
+  });
+}
+
+// ---------- full-text search (filings since 2001) ----------
+
+interface EftsHit {
+  _id: string;
+  _source: {
+    ciks?: string[];
+    display_names?: string[];
+    file_date?: string;
+    form?: string;
+    root_forms?: string[];
+    adsh?: string;
+    file_description?: string;
+    file_type?: string;
+  };
+}
+
+export interface FullTextQuery {
+  q: string;
+  forms?: string[];
+  startdt?: string; // YYYY-MM-DD
+  enddt?: string;
+  from?: number;
+}
+
+export async function fullTextSearch(query: FullTextQuery): Promise<FullTextResults> {
+  const params = new URLSearchParams({ q: query.q });
+  if (query.forms?.length) params.set("forms", query.forms.join(","));
+  if (query.startdt || query.enddt) {
+    // EDGAR ignores a custom range unless both ends are present.
+    params.set("dateRange", "custom");
+    params.set("startdt", query.startdt ?? "2001-01-01");
+    params.set("enddt", query.enddt ?? new Date().toISOString().slice(0, 10));
+  }
+  if (query.from) params.set("from", String(query.from));
+
+  const url = `https://efts.sec.gov/LATEST/search-index?${params}`;
+  return cached(`sec:fts:${params}`, 5 * 60_000, async () => {
+    const data = await secJson<{ hits?: { total?: { value?: number }; hits?: EftsHit[] } }>(url);
+    const hits: FullTextHit[] = (data.hits?.hits ?? []).map((h) => {
+      const [idAccession, fileName] = h._id.split(":");
+      const accession = h._source.adsh ?? idAccession;
+      const cik = h._source.ciks?.[0] ?? null;
+      // display_names look like: "Acme Corp  (ACME, ACMEW)  (CIK 0001234567)"
+      const display = h._source.display_names?.[0] ?? "";
+      const companyName = display.replace(/\s*\(CIK \d+\)\s*$/, "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+      const tickerMatch = display.match(/\(([A-Z0-9.\-, ]+)\)\s*\(CIK/);
+      return {
+        id: h._id,
+        accession,
+        form: h._source.form ?? h._source.root_forms?.[0] ?? "",
+        fileDate: h._source.file_date ?? "",
+        companyName: companyName || display || "Unknown",
+        ticker: tickerMatch ? tickerMatch[1].split(",")[0].trim() : null,
+        cik: cik ? padCik(cik) : null,
+        description: str(h._source.file_description) ?? str(h._source.file_type),
+        url: cik && fileName ? filingUrl(cik, accession, fileName) : null,
+      };
+    });
+    // EDGAR ranks by relevance; newest-first is more useful for sourcing.
+    hits.sort((a, b) => b.fileDate.localeCompare(a.fileDate));
+    return { total: num(data.hits?.total?.value) ?? hits.length, hits };
+  });
+}
