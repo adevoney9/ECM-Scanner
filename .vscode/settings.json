@@ -1,0 +1,7 @@
+{
+  "terminal.integrated.defaultProfile.windows": "Command Prompt",
+  "task.allowAutomaticTasks": "on",
+  "autoRun.commands": [
+    { "command": "claude-vscode.editor.open" }
+  ]
+}
