@@ -1,6 +1,5 @@
 {
   "recommendations": [
-    "anthropic.claude-code",
-    "gabrielgrinberg.auto-run-command"
+    "anthropic.claude-code"
   ]
 }
