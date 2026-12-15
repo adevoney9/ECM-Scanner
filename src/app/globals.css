@@ -187,3 +187,9 @@
 @utility text-down {
   color: var(--color-down);
 }
+
+@media print {
+  body {
+    background: #fff !important;
+  }
+}

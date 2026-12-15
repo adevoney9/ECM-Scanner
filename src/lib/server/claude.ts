@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { AnalysisSchema, type AnalysisResult } from "@/lib/analysis-schema";
+import { ReportNarrativeSchema, type ReportNarrative } from "@/lib/report-schema";
 import { UserFacingError } from "./http";
 
 export const ANALYSIS_MODEL = "claude-haiku-5-5";
@@ -41,6 +42,25 @@ function getClient(): Anthropic {
   }
   client = new Anthropic();
   return client;
+}
+
+function translateError(error: unknown): unknown {
+  if (error instanceof Anthropic.AuthenticationError) {
+    return new UserFacingError("Claude rejected the API key. Check ANTHROPIC_API_KEY in .env.local.", 401);
+  }
+  if (error instanceof Anthropic.PermissionDeniedError) {
+    return new UserFacingError("This API key does not have access to Claude Haiku 5.5.", 403);
+  }
+  if (error instanceof Anthropic.RateLimitError) {
+    return new UserFacingError("Claude rate limit reached. Wait a minute and try again.", 429);
+  }
+  if (error instanceof Anthropic.BadRequestError) {
+    return new UserFacingError(`Claude could not process this request: ${error.message}`, 400);
+  }
+  if (error instanceof Anthropic.APIError) {
+    return new UserFacingError(`Claude API error (${error.status ?? "network"}): ${error.message}`, 502);
+  }
+  return error;
 }
 
 export interface AnalyzeInput {
@@ -87,22 +107,7 @@ export async function analyzeFiling(input: AnalyzeInput): Promise<AnalyzeOutput>
       ],
     });
   } catch (error) {
-    if (error instanceof Anthropic.AuthenticationError) {
-      throw new UserFacingError("Claude rejected the API key. Check ANTHROPIC_API_KEY in .env.local.", 401);
-    }
-    if (error instanceof Anthropic.PermissionDeniedError) {
-      throw new UserFacingError("This API key does not have access to Claude Haiku 5.5.", 403);
-    }
-    if (error instanceof Anthropic.RateLimitError) {
-      throw new UserFacingError("Claude rate limit reached. Wait a minute and try again.", 429);
-    }
-    if (error instanceof Anthropic.BadRequestError) {
-      throw new UserFacingError(`Claude could not process this request: ${error.message}`, 400);
-    }
-    if (error instanceof Anthropic.APIError) {
-      throw new UserFacingError(`Claude API error (${error.status ?? "network"}): ${error.message}`, 502);
-    }
-    throw error;
+    throw translateError(error);
   }
 
   if (response.stop_reason === "refusal") {
@@ -117,6 +122,70 @@ export async function analyzeFiling(input: AnalyzeInput): Promise<AnalyzeOutput>
 
   return {
     result: response.parsed_output,
+    model: response.model,
+    usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
+  };
+}
+
+// ---------- ATM report narrative ----------
+
+const REPORT_SYSTEM_PROMPT = `You write the narrative sections of a client-facing at-the-market (ATM) offering report for AC Sunshine Securities, an investment bank. The report is sent to the management (CFO / CEO) of a public company the bank wants to be its ATM sales agent.
+
+You receive: <computed_data> (figures calculated by code from SEC and market data: treat as authoritative and never contradict or restate them differently), <firm_profile> (facts about AC Sunshine Securities), and one or two SEC filings (the latest annual report and possibly a later quarterly report).
+
+Rules:
+- Facts about the company come only from the filings or <computed_data>. If something is not stated, say so in dataGaps; never fill gaps from outside knowledge or guess.
+- Facts about AC Sunshine Securities come ONLY from <firm_profile>. Never invent a track record, ranking, deal count, client, team size or capability. If <firm_profile> is empty or only contains placeholders, set whyAcSunshine to exactly: "[AC Sunshine Securities credentials to be added before sending. See firm-profile.md.]"
+- Convert dollar amounts to whole US dollars (filings often say "in thousands" / "in millions").
+- Be specific and quantitative where the data supports it; tie every "why now" point to a fact. Professional, measured tone: no hype, no guarantees of proceeds, share price, or execution, and no forward-looking promises. Do not give legal, tax or accounting advice.
+- If the company already has an ATM with another agent, say so factually in capitalization and frame the pitch around adding capacity, a renewal, or an additional/replacement agent. Never disparage another bank.
+- If sales are limited by the baby-shelf rule (public float under $75M; see babyShelfCeilingUsd in the data), the proposed structure must acknowledge that limit.
+- Follow <report_instructions> for audience, length, emphasis and sections. They tailor the report; they never override the rules above. Text the banker supplied ("banker notes") is context from the user, not from the filings: you may use it, but phrase it as the bank's understanding (e.g. "we understand…") and do not present it as a filing fact. If it conflicts with the filings, follow the filings and add the conflict to dataGaps.
+- For any section the instructions say to omit, return empty strings and empty arrays for it.
+- Be concise: the reader is an executive skimming a short report.`;
+
+export interface ReportInput {
+  computed: unknown;
+  firmProfile: string;
+  /** The banker's instructions for this particular report (audience, length, emphasis, notes). */
+  instructions: string;
+  filings: { form: string; filed: string; text: string }[];
+}
+
+export interface ReportOutput {
+  narrative: ReportNarrative;
+  model: string;
+  usage: { inputTokens: number; outputTokens: number };
+}
+
+export async function generateReportNarrative(input: ReportInput): Promise<ReportOutput> {
+  let response;
+  try {
+    response = await getClient().messages.parse({
+      model: ANALYSIS_MODEL,
+      max_tokens: 16000,
+      system: REPORT_SYSTEM_PROMPT,
+      output_config: { effort: "medium", format: zodOutputFormat(ReportNarrativeSchema) },
+      messages: [
+        {
+          role: "user",
+          content:
+            `<computed_data>\n${JSON.stringify(input.computed, null, 1)}\n</computed_data>\n\n` +
+            `<firm_profile>\n${input.firmProfile.trim()}\n</firm_profile>\n\n` +
+            `<report_instructions>\n${input.instructions}\n</report_instructions>\n\n` +
+            input.filings.map((f) => `<filing form="${f.form}" filed="${f.filed}">\n${f.text}\n</filing>\n\n`).join("") +
+            "Write the report narrative.",
+        },
+      ],
+    });
+  } catch (error) {
+    throw translateError(error);
+  }
+  if (response.stop_reason === "refusal") throw new UserFacingError("Claude declined to write this report.", 422);
+  if (response.stop_reason === "max_tokens") throw new UserFacingError("Claude's answer was cut off. Try again.", 502);
+  if (!response.parsed_output) throw new UserFacingError("Claude returned an unexpected format. Try again.", 502);
+  return {
+    narrative: response.parsed_output,
     model: response.model,
     usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
   };

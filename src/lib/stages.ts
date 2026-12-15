@@ -74,7 +74,17 @@ export const STAGES: StageDef[] = [
     description: "Declined, lost, or no longer a fit.",
     kind: "terminal",
   },
+  {
+    id: "stale",
+    label: "Stale",
+    short: "Stale",
+    description: "Went cold or fell off the radar. Parked here to revisit later.",
+    kind: "terminal",
+  },
 ];
+
+/** Stages shown as columns on the board. Stale is shown separately, in its own box underneath. */
+export const BOARD_STAGES = STAGES.filter((s) => s.id !== "stale");
 
 export const STAGE_IDS = STAGES.map((s) => s.id) as [StageId, ...StageId[]];
 

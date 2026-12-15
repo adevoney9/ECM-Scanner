@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { FileSearch, KanbanSquare, LayoutDashboard } from "lucide-react";
+import { Bell, FilePen, FileSearch, KanbanSquare, LayoutDashboard } from "lucide-react";
 import { cn } from "@/lib/format";
+import { useFilingBadge } from "@/lib/use-filing-poll";
 
 const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard, match: (p: string) => p === "/" },
@@ -13,6 +14,8 @@ const NAV = [
     icon: KanbanSquare,
     match: (p: string) => p.startsWith("/pipeline") || p.startsWith("/companies"),
   },
+  { href: "/notifications", label: "Notifications", icon: Bell, match: (p: string) => p.startsWith("/notifications") },
+  { href: "/reports", label: "Reports", icon: FilePen, match: (p: string) => p.startsWith("/reports") },
   { href: "/filings", label: "Filing Search", icon: FileSearch, match: (p: string) => p.startsWith("/filings") },
 ];
 
@@ -22,10 +25,10 @@ export function NavLinks({ activePath }: { activePath?: string | null }) {
 }
 
 function LiveNav() {
-  return <NavList path={usePathname()} />;
+  return <NavList path={usePathname()} badges={{ "/notifications": useFilingBadge() }} />;
 }
 
-function NavList({ path }: { path: string | null }) {
+function NavList({ path, badges = {} }: { path: string | null; badges?: Record<string, number> }) {
   return (
     <nav className="flex flex-col gap-0.5 px-3">
       {NAV.map(({ href, label, icon: Icon, match }) => {
@@ -41,6 +44,9 @@ function NavList({ path }: { path: string | null }) {
           >
             <Icon className={cn("size-4", active && "text-accent")} />
             {label}
+            {badges[href] > 0 && (
+              <span className="ml-auto rounded-full bg-accent px-1.5 text-xs font-bold text-white">{badges[href]}</span>
+            )}
           </Link>
         );
       })}

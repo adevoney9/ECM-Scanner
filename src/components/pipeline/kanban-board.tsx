@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, Clock } from "lucide-react";
+import { Archive, ChevronLeft, ChevronRight, Clock, RotateCcw } from "lucide-react";
 import { cn, daysSince, fmtMoneyCompact, fmtPctChange, fmtPrice, trendClass } from "@/lib/format";
-import { STAGES, stageIndex } from "@/lib/stages";
+import { BOARD_STAGES, STAGES, stageIndex } from "@/lib/stages";
 import type { Prospect, StageId } from "@/lib/types";
 import { PriorityBadge } from "@/components/ui/badge";
 
@@ -20,9 +20,15 @@ export function KanbanBoard({
   const [dragId, setDragId] = useState<string | null>(null);
   const [overStage, setOverStage] = useState<StageId | null>(null);
 
+  const stale = prospects
+    .filter((p) => p.stage === "stale")
+    .sort((a, b) => b.stageChangedAt.localeCompare(a.stageChangedAt));
+  const staleOver = overStage === "stale" && dragId !== null;
+
   return (
-    <div className="flex min-h-[calc(100vh-10rem)] gap-3 overflow-x-auto pb-4">
-      {STAGES.map((stage) => {
+    <div className="space-y-4 pb-4">
+    <div className="flex min-h-[calc(100vh-18rem)] gap-3 overflow-x-auto pb-2">
+      {BOARD_STAGES.map((stage) => {
         const items = prospects
           .filter((p) => p.stage === stage.id)
           .sort(
@@ -96,6 +102,59 @@ export function KanbanBoard({
         );
       })}
     </div>
+
+      <section
+        aria-label="Stale"
+        className={cn(
+          "rounded-xl border border-dashed bg-panel/40 transition-colors",
+          staleOver ? "border-info bg-info/5" : "border-line-strong",
+        )}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          setOverStage("stale");
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setOverStage(null);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          const id = e.dataTransfer.getData("text/plain");
+          setOverStage(null);
+          setDragId(null);
+          if (id) onMove(id, "stale");
+        }}
+      >
+        <header className="flex items-center gap-2 border-b border-line px-4 py-3">
+          <Archive className="size-4 text-muted" />
+          <h3 className="text-sm font-semibold">Stale</h3>
+          <span className="rounded-full bg-panel-3 px-2 text-xs font-semibold text-muted">{stale.length}</span>
+          <span className="ml-2 truncate text-xs text-faint">
+            Went cold or fell off the radar. Drag a card here, or use the archive button on a card.
+          </span>
+        </header>
+        <div className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+          {stale.map((p) => (
+            <ProspectCard
+              key={p.id}
+              prospect={p}
+              dragging={dragId === p.id}
+              onDragStart={() => setDragId(p.id)}
+              onDragEnd={() => {
+                setDragId(null);
+                setOverStage(null);
+              }}
+              onMove={onMove}
+            />
+          ))}
+          {stale.length === 0 && (
+            <div className="col-span-full grid h-16 place-items-center rounded-lg border border-dashed border-line text-xs text-faint">
+              Nothing stale. Drop prospects here when they go cold.
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -113,8 +172,9 @@ function ProspectCard({
   onMove: (id: string, stage: StageId) => void;
 }) {
   const idx = stageIndex(p.stage);
-  const prev = STAGES[idx - 1];
-  const next = STAGES[idx + 1];
+  const isStale = p.stage === "stale";
+  const prev = isStale ? undefined : STAGES[idx - 1];
+  const next = isStale || p.stage === "passed" ? undefined : STAGES[idx + 1];
   const s = p.snapshot;
   const days = daysSince(p.stageChangedAt);
 
@@ -180,6 +240,24 @@ function ProspectCard({
         <Clock className="size-3" />
         <span title="Days in this stage">{days === 0 ? "Today" : `${days}d in stage`}</span>
         <div className="ml-auto flex opacity-60 transition-opacity group-hover:opacity-100">
+          {isStale ? (
+            <button
+              className="btn btn-ghost h-6! px-1.5! text-xs"
+              onClick={() => onMove(p.id, "sourced")}
+              title="Move back to Sourced"
+            >
+              <RotateCcw className="size-3.5" /> Restore
+            </button>
+          ) : (
+            <button
+              className="btn btn-ghost h-6! px-1!"
+              onClick={() => onMove(p.id, "stale")}
+              aria-label="Mark as stale"
+              title="Mark as stale"
+            >
+              <Archive className="size-4" />
+            </button>
+          )}
           <button
             className="btn btn-ghost h-6! px-1!"
             disabled={!prev}

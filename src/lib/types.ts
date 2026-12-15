@@ -1,4 +1,6 @@
 import type { AnalysisResult } from "./analysis-schema";
+import type { ReportOptions } from "./report-options";
+import type { ReportNarrative } from "./report-schema";
 
 // ---------- Pipeline ----------
 
@@ -11,7 +13,8 @@ export type StageId =
   | "mandate"
   | "shelf"
   | "live"
-  | "passed";
+  | "passed"
+  | "stale";
 
 export type Priority = "low" | "medium" | "high";
 
@@ -59,6 +62,8 @@ export interface QuoteLite {
   currency: string | null;
   marketCap: number | null;
   volume: number | null;
+  /** Average daily share volume (3-month, falling back to 10-day). */
+  avgVolume: number | null;
   quoteType: string | null;
   exchange: string | null;
   marketState: string | null;
@@ -219,4 +224,100 @@ export interface FilingAnalysis {
   createdAt: string;
   result: AnalysisResult;
   usage: { inputTokens: number; outputTokens: number };
+}
+
+// ---------- EDGAR filing monitor ----------
+
+export interface FilingEvent {
+  id: string;
+  accession: string;
+  cik: string;
+  ticker: string | null;
+  companyName: string;
+  form: string;
+  filingDate: string;
+  filedAt: string | null;
+  url: string;
+  description: string | null;
+  /** 'prospect' = a pipeline company; 'discovery' = market-wide new-filing feed. */
+  source: "prospect" | "discovery";
+  prospectId: string | null;
+  detectedAt: string;
+  seen: boolean;
+}
+
+export interface FilingPollResult {
+  ranAt: string;
+  prospectsChecked: number;
+  newProspectEvents: number;
+  newDiscoveryEvents: number;
+  errors: string[];
+  /** Filings included in an alert email this run (0 when email isn't configured or nothing was new). */
+  emailed: number;
+}
+
+// ---------- ATM reports ----------
+
+export interface HistoryRow {
+  fiscalYearEnd: string; // YYYY-MM-DD
+  revenue: number | null;
+  netIncome: number | null;
+  operatingCashFlow: number | null;
+  equityProceeds: number | null;
+  debtProceeds: number | null;
+  cash: number | null;
+  accumulatedDeficit: number | null;
+}
+
+export interface ReportData {
+  asOf: string;
+  company: {
+    name: string;
+    ticker: string;
+    cik: string;
+    exchange: string | null;
+    industry: string | null;
+    stateOfIncorporation: string | null;
+    fiscalYearEnd: string | null;
+    edgarUrl: string;
+  };
+  market: {
+    price: number | null;
+    marketCap: number | null;
+    sharesOutstanding: number | null;
+    publicFloat: number | null;
+    publicFloatAsOf: string | null;
+    avgDailyVolume: number | null;
+    avgDailyDollarVolume: number | null;
+    dailyTurnoverPct: number | null;
+    /** One-third of public float when float < $75M (Form S-3 General Instruction I.B.6); null otherwise. */
+    babyShelfCeilingUsd: number | null;
+  };
+  liquidity: {
+    cash: number | null;
+    cashAsOf: string | null;
+    quarterlyBurn: number | null;
+    runwayMonths: number | null;
+    cashFlowPositive: boolean;
+  };
+  history: HistoryRow[]; // newest first
+  offeringFilings: { form: string; date: string; url: string }[];
+  sources: { form: string; date: string; url: string; truncated: boolean }[];
+  narrative: ReportNarrative;
+  /** Absent on reports saved before options existed; the view falls back to defaults. */
+  options?: ReportOptions;
+}
+
+export interface ReportSummary {
+  id: string;
+  ticker: string;
+  cik: string;
+  companyName: string;
+  createdAt: string;
+  model: string;
+  usage: { inputTokens: number; outputTokens: number };
+}
+
+export interface Report extends ReportSummary {
+  data: ReportData;
 }

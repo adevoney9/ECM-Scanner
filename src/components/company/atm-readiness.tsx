@@ -1,4 +1,4 @@
-import { daysSince, fmtDate, fmtMoneyCompact, fmtNumber } from "@/lib/format";
+import { daysSince, fmtCompact, fmtDate, fmtMoneyCompact, fmtNumber } from "@/lib/format";
 import type { AssetSummary, EdgarCompany } from "@/lib/types";
 import { Metric } from "@/components/ui/metric";
 
@@ -24,11 +24,14 @@ export function AtmReadiness({ summary, edgar }: { summary?: AssetSummary; edgar
   const burn = m?.monthlyOperatingBurn ?? null;
   const runway = m?.runwayMonths ?? null;
 
+  const avgVolume = summary?.avgVolume ?? null;
+  const avgDollarVolume = avgVolume != null && summary?.price != null ? avgVolume * summary.price : null;
+
   const shelf = edgar?.signals.lastShelf ?? null;
   const shelfAge = shelf ? daysSince(shelf.filingDate) : null;
 
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-4 min-[1900px]:grid-cols-8">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
       <Metric label="Market cap" value={fmtMoneyCompact(summary?.marketCap)} hint={summary?.exchange ?? undefined} />
       <Metric label="Public float (est.)" value={fmtMoneyCompact(publicFloat)} hint={floatSource} />
       <Metric
@@ -42,6 +45,16 @@ export function AtmReadiness({ summary, edgar }: { summary?: AssetSummary; edgar
               ? `≈ ${fmtMoneyCompact(publicFloat / 3)} / 12 mo cap`
               : "Float ≥ $75M"
         }
+      />
+      <Metric
+        label="Avg daily volume"
+        value={avgVolume == null ? "—" : fmtCompact(avgVolume)}
+        hint={avgVolume == null ? undefined : "Shares per day, 3-month avg"}
+      />
+      <Metric
+        label="Avg daily $ traded"
+        value={fmtMoneyCompact(avgDollarVolume)}
+        hint={avgDollarVolume == null ? undefined : "Avg volume × current price"}
       />
       <Metric label="Cash & ST investments" value={fmtMoneyCompact(cash)} hint={cashHint} />
       <Metric

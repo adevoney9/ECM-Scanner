@@ -1,5 +1,6 @@
 import type {
   EdgarCompany,
+  HistoryRow,
   EdgarMetrics,
   EdgarSignals,
   FactValue,
@@ -148,6 +149,123 @@ function buildSignals(filings: FilingRef[]): EdgarSignals {
   };
 }
 
+// ---------- filing monitor feeds ----------
+
+export interface RecentFiling {
+  cik: string;
+  companyName: string;
+  accession: string;
+  form: string;
+  filingDate: string;
+  filedAt: string | null;
+  url: string;
+  description: string | null;
+}
+
+/** Latest filings for one company, from the submissions index only (no XBRL download). */
+export async function getRecentFilings(cikInput: string, sinceDate: string): Promise<RecentFiling[]> {
+  const cik = padCik(cikInput);
+  const sub = await secJson<
+    Submissions & { filings: { recent: Submissions["filings"]["recent"] & { items?: string[]; acceptanceDateTime?: string[] } } }
+  >(`https://data.sec.gov/submissions/CIK${cik}.json`);
+  const r = sub.filings.recent;
+  const out: RecentFiling[] = [];
+  for (let i = 0; i < r.accessionNumber.length; i++) {
+    if (r.filingDate[i] < sinceDate) break; // arrays are newest first
+    const items = str(r.items?.[i]);
+    out.push({
+      cik,
+      companyName: sub.name,
+      accession: r.accessionNumber[i],
+      form: r.form[i],
+      filingDate: r.filingDate[i],
+      filedAt: str(r.acceptanceDateTime?.[i]),
+      url: r.primaryDocument[i]
+        ? filingUrl(cik, r.accessionNumber[i], r.primaryDocument[i])
+        : `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${r.accessionNumber[i].replace(/-/g, "")}/`,
+      description: [str(r.primaryDocDescription[i]), items ? `Items ${items}` : null].filter(Boolean).join(" · ") || null,
+    });
+  }
+  return out;
+}
+
+const xmlDecode = (s: string) =>
+  s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&");
+
+/** Parses EDGAR's "latest filings" Atom feed. Exported separately so it can be tested without the network. */
+export function parseCurrentFeed(xml: string): RecentFiling[] {
+  const out: RecentFiling[] = [];
+  for (const m of xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)) {
+    const entry = m[1];
+    const title = xmlDecode(entry.match(/<title[^>]*>([\s\S]*?)<\/title>/)?.[1] ?? "");
+    const accession = entry.match(/accession-number=(\d{10}-\d{2}-\d{6})/)?.[1];
+    // "424B5 - ACME CORP (0001234567) (Filer)"
+    const t = title.match(/^(\S+)\s+-\s+(.+?)\s+\((\d{4,10})\)\s+\((\w+)\)\s*$/);
+    if (!accession || !t) continue;
+    if (t[4].toLowerCase() !== "filer") continue; // skip "Subject"/"Reporting" duplicates of the same accession
+    const link = entry.match(/<link[^>]*href="([^"]+)"/)?.[1] ?? "";
+    const updated = entry.match(/<updated>([^<]+)<\/updated>/)?.[1] ?? null;
+    out.push({
+      cik: padCik(t[3]),
+      companyName: t[2].trim(),
+      accession,
+      form: t[1],
+      filingDate: (updated ?? new Date().toISOString()).slice(0, 10),
+      filedAt: updated,
+      url: xmlDecode(link) || `https://www.sec.gov/Archives/edgar/data/${Number(t[3])}/${accession.replace(/-/g, "")}/`,
+      description: null,
+    });
+  }
+  return out;
+}
+
+/** Newest filings of one form type across all of EDGAR (the "latest filings" feed). */
+export async function getCurrentFilings(formType: string, count = 100): Promise<RecentFiling[]> {
+  const params = new URLSearchParams({
+    action: "getcurrent",
+    type: formType,
+    company: "",
+    dateb: "",
+    owner: "include",
+    start: "0",
+    count: String(count),
+    output: "atom",
+  });
+  const res = await secFetch(`https://www.sec.gov/cgi-bin/browse-edgar?${params}`);
+  const xml = await res.text();
+  if (!xml.includes("<feed")) {
+    throw new UserFacingError("EDGAR's latest-filings feed returned an unexpected response.", 502);
+  }
+  return parseCurrentFeed(xml);
+}
+
+export interface CompanyProfile {
+  industry: string | null;
+  exchange: string | null;
+  stateOfIncorporation: string | null;
+}
+
+/** Light profile for exports (industry, exchange); cached so repeat exports are fast. */
+export function getCompanyProfile(cikInput: string): Promise<CompanyProfile> {
+  const cik = padCik(cikInput);
+  return cached(`sec:profile:${cik}`, 6 * 3_600_000, async () => {
+    const sub = await secJson<Submissions>(`https://data.sec.gov/submissions/CIK${cik}.json`);
+    return {
+      industry: str(sub.sicDescription),
+      exchange: (sub.exchanges ?? []).filter(Boolean)[0] ?? null,
+      stateOfIncorporation: str(sub.stateOfIncorporation),
+    };
+  });
+}
+
+/** CIK → ticker, from the SEC ticker file (cached). */
+export async function tickerByCik(): Promise<Map<string, string>> {
+  const list = await getTickerList();
+  const map = new Map<string, string>();
+  for (const r of list) if (!map.has(r.cik)) map.set(r.cik, r.ticker);
+  return map;
+}
+
 // ---------- XBRL company facts ----------
 
 interface FactPoint {
@@ -240,6 +358,89 @@ function buildMetrics(facts: CompanyFacts): EdgarMetrics {
   };
 }
 
+// ---------- multi-year financial history (for reports) ----------
+
+const ANNUAL_FORM = /^(10-K|20-F|40-F)/;
+
+/** Fiscal-year values for the first concept that reports each year, keyed by period end. */
+function annualDurations(facts: CompanyFacts, taxonomy: string, concepts: string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const concept of concepts) {
+    const latest = new Map<string, FactPoint>();
+    for (const p of facts.facts[taxonomy]?.[concept]?.units.USD ?? []) {
+      const months = durationMonths(p);
+      if (!p.start || months < 11.5 || months > 12.5 || !ANNUAL_FORM.test(p.form ?? "")) continue;
+      const prev = latest.get(p.end);
+      if (!prev || (p.filed ?? "") > (prev.filed ?? "")) latest.set(p.end, p); // restatements win
+    }
+    for (const [end, p] of latest) if (!out.has(end)) out.set(end, p.val);
+  }
+  return out;
+}
+
+function annualInstants(facts: CompanyFacts, concepts: string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const concept of concepts) {
+    const latest = new Map<string, FactPoint>();
+    for (const p of facts.facts["us-gaap"]?.[concept]?.units.USD ?? []) {
+      if (!ANNUAL_FORM.test(p.form ?? "")) continue;
+      const prev = latest.get(p.end);
+      if (!prev || (p.filed ?? "") > (prev.filed ?? "")) latest.set(p.end, p);
+    }
+    for (const [end, p] of latest) if (!out.has(end)) out.set(end, p.val);
+  }
+  return out;
+}
+
+/** Up to `years` fiscal years of key financials and financing flows, newest first. Not cached (the facts file is large). */
+export async function getFinancialHistory(cikInput: string, years = 4): Promise<HistoryRow[]> {
+  const facts = await secJson<CompanyFacts>(`https://data.sec.gov/api/xbrl/companyfacts/CIK${padCik(cikInput)}.json`).catch(
+    () => null,
+  );
+  if (!facts) return [];
+  const revenue = annualDurations(facts, "us-gaap", [
+    "Revenues",
+    "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "SalesRevenueNet",
+  ]);
+  const netIncome = annualDurations(facts, "us-gaap", ["NetIncomeLoss", "ProfitLoss"]);
+  const ocf = annualDurations(facts, "us-gaap", [
+    "NetCashProvidedByUsedInOperatingActivities",
+    "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+  ]);
+  const equity = annualDurations(facts, "us-gaap", [
+    "ProceedsFromIssuanceOfCommonStock",
+    "ProceedsFromIssuanceOrSaleOfEquity",
+    "ProceedsFromIssuanceOfCommonStockAndWarrants",
+    "ProceedsFromIssuanceInitialPublicOffering",
+    "ProceedsFromIssuanceOfPrivatePlacement",
+  ]);
+  const debt = annualDurations(facts, "us-gaap", [
+    "ProceedsFromIssuanceOfDebt",
+    "ProceedsFromIssuanceOfLongTermDebt",
+    "ProceedsFromConvertibleNotesPayable",
+    "ProceedsFromNotesPayable",
+  ]);
+  const cash = annualInstants(facts, [
+    "CashCashEquivalentsAndShortTermInvestments",
+    "CashAndCashEquivalentsAtCarryingValue",
+    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+  ]);
+  const deficit = annualInstants(facts, ["RetainedEarningsAccumulatedDeficit"]);
+
+  const ends = [...new Set([...revenue.keys(), ...netIncome.keys(), ...ocf.keys()])].sort().reverse().slice(0, years);
+  return ends.map((end) => ({
+    fiscalYearEnd: end,
+    revenue: revenue.get(end) ?? null,
+    netIncome: netIncome.get(end) ?? null,
+    operatingCashFlow: ocf.get(end) ?? null,
+    equityProceeds: equity.get(end) ?? null,
+    debtProceeds: debt.get(end) ?? null,
+    cash: cash.get(end) ?? null,
+    accumulatedDeficit: deficit.get(end) ?? null,
+  }));
+}
+
 // ---------- public API ----------
 
 export async function getCompany(tickerOrCik: string): Promise<EdgarCompany> {
@@ -282,6 +483,16 @@ export async function getCompany(tickerOrCik: string): Promise<EdgarCompany> {
   });
 }
 
+/** Name of a filing's main document, from its folder listing (for filings known only by accession number). */
+export async function getMainDocumentName(cik: string, accession: string): Promise<string | null> {
+  const dir = `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${accession.replace(/-/g, "")}`;
+  const listing = await secJson<{ directory?: { item?: { name: string; size?: string }[] } }>(`${dir}/index.json`);
+  const docs = (listing.directory?.item ?? []).filter((i) => /\.(htm|html|txt)$/i.test(i.name) && !/-index/i.test(i.name));
+  // The main document is the largest HTML file (exhibits are usually smaller or numbered later).
+  docs.sort((a, b) => Number(b.size ?? 0) - Number(a.size ?? 0));
+  return docs[0]?.name ?? null;
+}
+
 /** Download a filing document and convert it to plain text for analysis. */
 export async function getFilingText(cik: string, accession: string, document: string): Promise<string> {
   if (!/^[\w.\-]+$/.test(document) || !/^[\d-]+$/.test(accession)) {
@@ -320,6 +531,8 @@ interface EftsHit {
 export interface FullTextQuery {
   q: string;
   forms?: string[];
+  /** Restrict to these companies (CIKs). */
+  ciks?: string[];
   startdt?: string; // YYYY-MM-DD
   enddt?: string;
   from?: number;
@@ -334,6 +547,7 @@ export async function fullTextSearch(query: FullTextQuery): Promise<FullTextResu
     params.set("startdt", query.startdt ?? "2001-01-01");
     params.set("enddt", query.enddt ?? new Date().toISOString().slice(0, 10));
   }
+  if (query.ciks?.length) params.set("ciks", query.ciks.map(padCik).join(","));
   if (query.from) params.set("from", String(query.from));
 
   const url = `https://efts.sec.gov/LATEST/search-index?${params}`;

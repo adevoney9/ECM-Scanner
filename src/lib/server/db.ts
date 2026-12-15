@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { AnalysisResult } from "@/lib/analysis-schema";
-import type { ActivityEntry, FilingAnalysis, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
+import type { ActivityEntry, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
 import { UserFacingError } from "./http";
 
 /**
@@ -65,6 +65,45 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX analyses_cik ON analyses(cik, created_at);
   `,
+  `
+  CREATE TABLE filing_events (
+    id           TEXT PRIMARY KEY,
+    accession    TEXT NOT NULL,
+    cik          TEXT NOT NULL,
+    ticker       TEXT,
+    company_name TEXT NOT NULL,
+    form         TEXT NOT NULL,
+    filing_date  TEXT NOT NULL,
+    filed_at     TEXT,                            -- acceptance timestamp when EDGAR provides one
+    url          TEXT NOT NULL,
+    description  TEXT,
+    source       TEXT NOT NULL,                   -- 'prospect' (pipeline company) | 'discovery' (market-wide feed)
+    prospect_id  TEXT,
+    detected_at  TEXT NOT NULL,
+    seen         INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (accession, cik)
+  );
+  CREATE INDEX filing_events_detected ON filing_events(detected_at);
+  CREATE INDEX filing_events_seen ON filing_events(seen, detected_at);
+  `,
+  `
+  ALTER TABLE filing_events ADD COLUMN emailed INTEGER NOT NULL DEFAULT 0;
+  UPDATE filing_events SET emailed = 1;  -- anything detected before email alerts existed is never emailed
+  `,
+  `
+  CREATE TABLE reports (
+    id            TEXT PRIMARY KEY,
+    ticker        TEXT NOT NULL,
+    cik           TEXT NOT NULL,
+    company_name  TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    model         TEXT NOT NULL,
+    input_tokens  INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    data          TEXT NOT NULL                   -- JSON ReportData
+  );
+  CREATE INDEX reports_created ON reports(created_at);
+  `,
 ];
 
 function migrate(db: DatabaseSync): void {
@@ -87,9 +126,15 @@ function open(): DatabaseSync {
 }
 
 // One connection per server process, kept across dev hot reloads.
-const g = globalThis as unknown as { __ecmDb?: DatabaseSync };
+const g = globalThis as unknown as { __ecmDb?: DatabaseSync; __ecmMigrated?: number };
 function db(): DatabaseSync {
-  return (g.__ecmDb ??= open());
+  const conn = (g.__ecmDb ??= open());
+  // After a dev hot reload the connection outlives the module: apply any migrations added since it was opened.
+  if (g.__ecmMigrated !== MIGRATIONS.length) {
+    migrate(conn);
+    g.__ecmMigrated = MIGRATIONS.length;
+  }
+  return conn;
 }
 
 function transactionOn<T>(conn: DatabaseSync, fn: () => T): T {
@@ -304,6 +349,157 @@ export function insertAnalysis(a: FilingAnalysis): void {
       a.usage.inputTokens,
       a.usage.outputTokens,
     );
+}
+
+// ---------- filing events (EDGAR monitor) ----------
+
+function toFilingEvent(r: Row): FilingEvent {
+  return {
+    id: String(r.id),
+    accession: String(r.accession),
+    cik: String(r.cik),
+    ticker: (r.ticker as string | null) ?? null,
+    companyName: String(r.company_name),
+    form: String(r.form),
+    filingDate: String(r.filing_date),
+    filedAt: (r.filed_at as string | null) ?? null,
+    url: String(r.url),
+    description: (r.description as string | null) ?? null,
+    source: r.source as FilingEvent["source"],
+    prospectId: (r.prospect_id as string | null) ?? null,
+    detectedAt: String(r.detected_at),
+    seen: Number(r.seen) === 1,
+  };
+}
+
+/** Inserts the event unless (accession, cik) is already recorded. Returns true when it was new. */
+export function insertFilingEvent(e: Omit<FilingEvent, "id" | "detectedAt" | "seen">): boolean {
+  const res = db()
+    .prepare(
+      `INSERT OR IGNORE INTO filing_events (id, accession, cik, ticker, company_name, form, filing_date, filed_at,
+                                            url, description, source, prospect_id, detected_at, seen)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+    )
+    .run(
+      newId(),
+      e.accession,
+      e.cik,
+      e.ticker,
+      e.companyName,
+      e.form,
+      e.filingDate,
+      e.filedAt,
+      e.url,
+      e.description,
+      e.source,
+      e.prospectId,
+      new Date().toISOString(),
+    );
+  return Number(res.changes) > 0;
+}
+
+/** The three form families shown on the Notifications page, as SQL conditions on `form`. */
+export const FORM_FAMILIES = {
+  "S-3": "form LIKE 'S-3%'",
+  "F-3": "form LIKE 'F-3%'",
+  "424B5": "form = '424B5'",
+} as const;
+export type FormFamily = keyof typeof FORM_FAMILIES;
+
+export function listFilingEvents({
+  source,
+  family,
+  unseenOnly = false,
+  limit = 100,
+}: { source?: FilingEvent["source"]; family?: FormFamily; unseenOnly?: boolean; limit?: number } = {}): FilingEvent[] {
+  const where = [source ? "source = ?" : "", family ? FORM_FAMILIES[family] : "", unseenOnly ? "seen = 0" : ""]
+    .filter(Boolean)
+    .join(" AND ");
+  const sql = `SELECT * FROM filing_events ${where ? `WHERE ${where}` : ""} ORDER BY filing_date DESC, detected_at DESC LIMIT ?`;
+  const args: SQLInputValue[] = source ? [source, limit] : [limit];
+  return (db().prepare(sql).all(...args) as Row[]).map(toFilingEvent);
+}
+
+export function getFilingEventsByIds(ids: string[]): FilingEvent[] {
+  if (ids.length === 0) return [];
+  const rows = db()
+    .prepare(`SELECT * FROM filing_events WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY form, filing_date DESC`)
+    .all(...ids) as Row[];
+  return rows.map(toFilingEvent);
+}
+
+/** Unseen counts per notification family (other forms, e.g. pipeline 8-Ks, aren't shown on that page). */
+export function countUnseenFilingEvents(): Record<FormFamily, number> & { total: number } {
+  const count = (cond: string) =>
+    Number((db().prepare(`SELECT COUNT(*) AS n FROM filing_events WHERE seen = 0 AND ${cond}`).get() as { n: number }).n);
+  const out = { "S-3": count(FORM_FAMILIES["S-3"]), "F-3": count(FORM_FAMILIES["F-3"]), "424B5": count(FORM_FAMILIES["424B5"]) };
+  return { ...out, total: out["S-3"] + out["F-3"] + out["424B5"] };
+}
+
+/** Events detected in the last day that haven't been emailed yet, oldest first. */
+export function listUnemailedFilingEvents(includeDiscovery: boolean): FilingEvent[] {
+  const cutoff = new Date(Date.now() - 86_400_000).toISOString();
+  const sql = `SELECT * FROM filing_events WHERE emailed = 0 AND detected_at >= ? ${
+    includeDiscovery ? "" : "AND source = 'prospect'"
+  } ORDER BY detected_at, rowid`;
+  return (db().prepare(sql).all(cutoff) as Row[]).map(toFilingEvent);
+}
+
+export function markFilingEventsEmailed(ids: string[]): void {
+  const stmt = db().prepare("UPDATE filing_events SET emailed = 1 WHERE id = ?");
+  transaction(() => ids.forEach((id) => stmt.run(id)));
+}
+
+export function markFilingEventsSeen(ids?: string[]): void {
+  if (!ids) {
+    db().exec("UPDATE filing_events SET seen = 1 WHERE seen = 0");
+    return;
+  }
+  const stmt = db().prepare("UPDATE filing_events SET seen = 1 WHERE id = ?");
+  transaction(() => ids.forEach((id) => stmt.run(id)));
+}
+
+// ---------- reports ----------
+
+function toReportSummary(r: Row): ReportSummary {
+  return {
+    id: String(r.id),
+    ticker: String(r.ticker),
+    cik: String(r.cik),
+    companyName: String(r.company_name),
+    createdAt: String(r.created_at),
+    model: String(r.model),
+    usage: { inputTokens: Number(r.input_tokens), outputTokens: Number(r.output_tokens) },
+  };
+}
+
+export function insertReport(r: Report): void {
+  db()
+    .prepare(
+      `INSERT INTO reports (id, ticker, cik, company_name, created_at, model, input_tokens, output_tokens, data)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(r.id, r.ticker, r.cik, r.companyName, r.createdAt, r.model, r.usage.inputTokens, r.usage.outputTokens, JSON.stringify(r.data));
+}
+
+export function listReports(): ReportSummary[] {
+  const rows = db()
+    .prepare("SELECT id, ticker, cik, company_name, created_at, model, input_tokens, output_tokens FROM reports ORDER BY created_at DESC")
+    .all() as Row[];
+  return rows.map(toReportSummary);
+}
+
+export function getReport(id: string): Report | null {
+  const row = db().prepare("SELECT * FROM reports WHERE id = ?").get(id) as Row | undefined;
+  return row ? { ...toReportSummary(row), data: parseJson<ReportData>(row.data, {} as ReportData) } : null;
+}
+
+export function updateReportData(id: string, data: ReportData): void {
+  db().prepare("UPDATE reports SET data = ? WHERE id = ?").run(JSON.stringify(data), id);
+}
+
+export function deleteReport(id: string): boolean {
+  return Number(db().prepare("DELETE FROM reports WHERE id = ?").run(id).changes) > 0;
 }
 
 // ---------- one-time import from the earlier JSON store ----------
