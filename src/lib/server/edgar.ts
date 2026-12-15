@@ -441,6 +441,14 @@ export async function getFinancialHistory(cikInput: string, years = 4): Promise<
   }));
 }
 
+/** Reported financial metrics only (one SEC request, not cached). Null when the company has no XBRL facts. */
+export async function getMetrics(cikInput: string): Promise<EdgarMetrics | null> {
+  const facts = await secJson<CompanyFacts>(`https://data.sec.gov/api/xbrl/companyfacts/CIK${padCik(cikInput)}.json`).catch(
+    () => null,
+  );
+  return facts ? buildMetrics(facts) : null;
+}
+
 // ---------- public API ----------
 
 export async function getCompany(tickerOrCik: string): Promise<EdgarCompany> {

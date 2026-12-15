@@ -167,6 +167,11 @@ export function getAssetSummary(symbol: string): Promise<AssetSummary> {
       website: str(profile.website),
       employees: num(profile.fullTimeEmployees),
       description: str(profile.longBusinessSummary),
+      phone: str(profile.phone),
+      officers: (Array.isArray(profile.companyOfficers) ? (profile.companyOfficers as Loose[]) : [])
+        .map((o) => ({ name: str(o.name) ?? "", title: str(o.title) }))
+        .filter((o) => o.name)
+        .slice(0, 8),
     };
   });
 }

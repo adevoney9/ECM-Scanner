@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { AnalysisResult } from "@/lib/analysis-schema";
-import type { ActivityEntry, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
+import type { ActivityEntry, Contact, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
 import { UserFacingError } from "./http";
 
 /**
@@ -103,6 +103,29 @@ const MIGRATIONS: string[] = [
     data          TEXT NOT NULL                   -- JSON ReportData
   );
   CREATE INDEX reports_created ON reports(created_at);
+  `,
+  `
+  CREATE TABLE company_stats (
+    cik                 TEXT PRIMARY KEY,
+    runway_months       REAL,                         -- null when unknown or cash-flow positive
+    cash_flow_positive  INTEGER NOT NULL DEFAULT 0,
+    updated_at          TEXT NOT NULL
+  );
+  `,
+  `
+  CREATE TABLE contacts (
+    id           TEXT PRIMARY KEY,
+    ticker       TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    title        TEXT,
+    email        TEXT,
+    phone        TEXT,
+    linkedin_url TEXT,
+    notes        TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+  );
+  CREATE INDEX contacts_ticker ON contacts(ticker);
   `,
 ];
 
@@ -500,6 +523,93 @@ export function updateReportData(id: string, data: ReportData): void {
 
 export function deleteReport(id: string): boolean {
   return Number(db().prepare("DELETE FROM reports WHERE id = ?").run(id).changes) > 0;
+}
+
+// ---------- company stats cache (runway shown on the notifications list) ----------
+
+export interface StoredCompanyStats {
+  cik: string;
+  runwayMonths: number | null;
+  cashFlowPositive: boolean;
+  updatedAt: string;
+}
+
+export function getCompanyStatsRows(ciks: string[]): Map<string, StoredCompanyStats> {
+  const out = new Map<string, StoredCompanyStats>();
+  const stmt = db().prepare("SELECT * FROM company_stats WHERE cik = ?");
+  for (const cik of ciks) {
+    const r = stmt.get(cik) as Row | undefined;
+    if (r) {
+      out.set(cik, {
+        cik,
+        runwayMonths: (r.runway_months as number | null) ?? null,
+        cashFlowPositive: Number(r.cash_flow_positive) === 1,
+        updatedAt: String(r.updated_at),
+      });
+    }
+  }
+  return out;
+}
+
+export function upsertCompanyStats(s: Omit<StoredCompanyStats, "updatedAt">): void {
+  db()
+    .prepare(
+      `INSERT INTO company_stats (cik, runway_months, cash_flow_positive, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(cik) DO UPDATE SET runway_months = excluded.runway_months,
+         cash_flow_positive = excluded.cash_flow_positive, updated_at = excluded.updated_at`,
+    )
+    .run(s.cik, s.runwayMonths, s.cashFlowPositive ? 1 : 0, new Date().toISOString());
+}
+
+// ---------- contacts ----------
+
+function toContact(r: Row): Contact {
+  return {
+    id: String(r.id),
+    ticker: String(r.ticker),
+    name: String(r.name),
+    title: (r.title as string | null) ?? null,
+    email: (r.email as string | null) ?? null,
+    phone: (r.phone as string | null) ?? null,
+    linkedinUrl: (r.linkedin_url as string | null) ?? null,
+    notes: String(r.notes ?? ""),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+export type ContactFields = Pick<Contact, "name" | "title" | "email" | "phone" | "linkedinUrl" | "notes">;
+
+export function listContacts(ticker: string): Contact[] {
+  return (db().prepare("SELECT * FROM contacts WHERE ticker = ? ORDER BY created_at").all(ticker) as Row[]).map(toContact);
+}
+
+export function getContact(id: string): Contact | null {
+  const r = db().prepare("SELECT * FROM contacts WHERE id = ?").get(id) as Row | undefined;
+  return r ? toContact(r) : null;
+}
+
+export function insertContact(ticker: string, f: ContactFields): Contact {
+  const id = newId();
+  const now = new Date().toISOString();
+  db()
+    .prepare(
+      `INSERT INTO contacts (id, ticker, name, title, email, phone, linkedin_url, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(id, ticker, f.name, f.title, f.email, f.phone, f.linkedinUrl, f.notes, now, now);
+  return getContact(id)!;
+}
+
+export function updateContact(id: string, f: ContactFields): Contact | null {
+  db()
+    .prepare("UPDATE contacts SET name = ?, title = ?, email = ?, phone = ?, linkedin_url = ?, notes = ?, updated_at = ? WHERE id = ?")
+    .run(f.name, f.title, f.email, f.phone, f.linkedinUrl, f.notes, new Date().toISOString(), id);
+  return getContact(id);
+}
+
+export function deleteContact(id: string): boolean {
+  return Number(db().prepare("DELETE FROM contacts WHERE id = ?").run(id).changes) > 0;
 }
 
 // ---------- one-time import from the earlier JSON store ----------

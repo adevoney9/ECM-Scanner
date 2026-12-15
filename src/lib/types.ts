@@ -129,6 +129,9 @@ export interface AssetSummary {
   website: string | null;
   employees: number | null;
   description: string | null;
+  phone: string | null;
+  /** Executives listed in Yahoo Finance's company profile (may be out of date). */
+  officers: { name: string; title: string | null }[];
 }
 
 // ---------- SEC EDGAR ----------
@@ -320,4 +323,19 @@ export interface ReportSummary {
 
 export interface Report extends ReportSummary {
   data: ReportData;
+}
+
+// ---------- Contacts ----------
+
+export interface Contact {
+  id: string;
+  ticker: string;
+  name: string;
+  title: string | null;
+  email: string | null;
+  phone: string | null;
+  linkedinUrl: string | null;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
 }

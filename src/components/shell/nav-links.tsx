@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, FilePen, FileSearch, KanbanSquare, LayoutDashboard } from "lucide-react";
+import { Bell, FilePen, FileSearch, FileSpreadsheet, KanbanSquare, LayoutDashboard } from "lucide-react";
 import { cn } from "@/lib/format";
 import { useFilingBadge } from "@/lib/use-filing-poll";
 
@@ -16,6 +16,7 @@ const NAV = [
   },
   { href: "/notifications", label: "Notifications", icon: Bell, match: (p: string) => p.startsWith("/notifications") },
   { href: "/reports", label: "Reports", icon: FilePen, match: (p: string) => p.startsWith("/reports") },
+  { href: "/enrich", label: "Upload & Enrich", icon: FileSpreadsheet, match: (p: string) => p.startsWith("/enrich") },
   { href: "/filings", label: "Filing Search", icon: FileSearch, match: (p: string) => p.startsWith("/filings") },
 ];
 

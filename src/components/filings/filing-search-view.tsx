@@ -219,7 +219,7 @@ export function FilingSearchView() {
                           )}
                           {h.ticker && (
                             <>
-                              <Link href={`/companies/${encodeURIComponent(h.ticker)}`} className="btn btn-secondary btn-sm">
+                              <Link href={`/companies/${encodeURIComponent(h.ticker)}`} target="_blank" rel="noopener" className="btn btn-secondary btn-sm">
                                 Research
                               </Link>
                               <button

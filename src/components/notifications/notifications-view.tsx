@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BellRing, Download, ExternalLink, RefreshCw } from "lucide-react";
-import { fmtDate, fmtRelative } from "@/lib/format";
+import { cn, fmtCompact, fmtDate, fmtMoneyCompact, fmtNumber, fmtRelative } from "@/lib/format";
+import type { RowStats } from "@/lib/server/company-stats";
 import type { FilingEvent, FilingPollResult } from "@/lib/types";
 import { getLastPoll, pollNow, useOnFilingsUpdated } from "@/lib/use-filing-poll";
-import { useFetch } from "@/lib/use-fetch";
+import { fetchJson, useFetch } from "@/lib/use-fetch";
 import { Badge, FormBadge } from "@/components/ui/badge";
 import { Card, PageHeader } from "@/components/ui/card";
 import { Empty, ErrorNote, Skeleton, Spinner } from "@/components/ui/states";
@@ -34,6 +35,41 @@ export function NotificationsView() {
   const [exporting, setExporting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [lastPoll, setLastPoll] = useState<FilingPollResult | null>(getLastPoll());
+
+  // Market cap, volume and runway for every company listed. Runway comes from EDGAR a few companies at a
+  // time, so the numbers fill in over a few seconds the first time (then they're cached).
+  const [stats, setStats] = useState<Record<string, RowStats>>({});
+  const items = useMemo(() => {
+    const byCik = new Map<string, string | null>();
+    for (const e of [...(s3.data?.events ?? []), ...(f3.data?.events ?? []), ...(b5.data?.events ?? [])]) {
+      byCik.set(e.cik, byCik.get(e.cik) ?? e.ticker);
+    }
+    return [...byCik].map(([cik, ticker]) => ({ cik, ticker }));
+  }, [s3.data, f3.data, b5.data]);
+  const itemsKey = items.map((i) => i.cik).join(",");
+  useEffect(() => {
+    if (items.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (let round = 0; round < 150 && !cancelled; round++) {
+        try {
+          const res = await fetchJson<{ stats: Record<string, RowStats>; pending: number }>("/api/filings/stats", {
+            method: "POST",
+            body: JSON.stringify({ items }),
+          });
+          if (cancelled) return;
+          setStats((prev) => ({ ...prev, ...res.stats }));
+          if (res.pending === 0) return;
+        } catch {
+          return; // stats are a convenience; the lists still work without them
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemsKey]);
 
   const reloadAll = () => {
     s3.reload();
@@ -132,6 +168,7 @@ export function NotificationsView() {
           subtitle={subtitle}
           unseen={unseen?.[family] ?? 0}
           state={lists[family]}
+          stats={stats}
           selected={selected}
           onToggle={toggle}
         />
@@ -145,6 +182,7 @@ function FamilySection({
   subtitle,
   unseen,
   state,
+  stats,
   selected,
   onToggle,
 }: {
@@ -152,6 +190,7 @@ function FamilySection({
   subtitle: string;
   unseen: number;
   state: { data?: EventsResponse; error?: Error };
+  stats: Record<string, RowStats>;
   selected: Set<string>;
   onToggle: (ids: string[], on: boolean) => void;
 }) {
@@ -215,7 +254,8 @@ function FamilySection({
                 </div>
                 {e.description && <p className="truncate text-xs text-faint">{e.description}</p>}
               </div>
-              <span className="shrink-0 text-xs text-faint">{fmtDate(e.filingDate)}</span>
+              <StatCells stats={stats[e.cik]} />
+              <span className="w-24 shrink-0 text-right text-xs text-faint">{fmtDate(e.filingDate)}</span>
               <a href={e.url} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
                 <ExternalLink className="size-4" /> View {e.form}
               </a>
@@ -224,5 +264,53 @@ function FamilySection({
         </ul>
       )}
     </Card>
+  );
+}
+
+/** Market cap, average daily volume and cash runway, shown in the empty space of each row. */
+function StatCells({ stats }: { stats?: RowStats }) {
+  const dash = <span className="text-faint">—</span>;
+  const runway = stats?.runwayMonths;
+  return (
+    <div className="hidden shrink-0 items-center gap-5 text-right text-xs lg:flex">
+      <Cell label="Mkt cap" width="w-20">
+        {stats ? (stats.marketCap != null ? fmtMoneyCompact(stats.marketCap) : dash) : "…"}
+      </Cell>
+      <Cell label="Avg daily vol" width="w-32">
+        {stats ? (
+          stats.avgVolume != null ? (
+            <>
+              {fmtCompact(stats.avgVolume)} <span className="text-faint">· {fmtMoneyCompact(stats.avgDollarVolume)}</span>
+            </>
+          ) : (
+            dash
+          )
+        ) : (
+          "…"
+        )}
+      </Cell>
+      <Cell label="Runway" width="w-20">
+        {!stats?.runwayLoaded ? (
+          "…"
+        ) : stats.cashFlowPositive ? (
+          <span className="text-up">Positive</span>
+        ) : runway != null ? (
+          <span className={cn(runway < 6 ? "text-down" : runway < 12 ? "text-warn" : "text-up")}>
+            {fmtNumber(runway, 1)} mo
+          </span>
+        ) : (
+          dash
+        )}
+      </Cell>
+    </div>
+  );
+}
+
+function Cell({ label, width, children }: { label: string; width: string; children: React.ReactNode }) {
+  return (
+    <div className={width}>
+      <div className="text-[10px] tracking-wide text-faint uppercase">{label}</div>
+      <div className="font-semibold">{children}</div>
+    </div>
   );
 }

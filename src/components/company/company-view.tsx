@@ -14,6 +14,7 @@ import { Card } from "@/components/ui/card";
 import { Empty, ErrorNote, Skeleton } from "@/components/ui/states";
 import { AnalysisCard } from "./analysis-card";
 import { AtmReadiness } from "./atm-readiness";
+import { ContactsPanel } from "./contacts-panel";
 import { FilingsTable } from "./filings-table";
 import { ProspectPanel } from "./prospect-panel";
 
@@ -167,6 +168,7 @@ export function CompanyView({ ticker: rawTicker }: { ticker: string }) {
           ) : (
             <Skeleton className="h-48" />
           )}
+          <ContactsPanel ticker={ticker} summary={s} />
           {s?.description && (
             <Card title="Business">
               <p className="line-clamp-[10] text-sm leading-relaxed text-muted">{s.description}</p>
