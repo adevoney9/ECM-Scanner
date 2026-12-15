@@ -8,8 +8,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export function GET(req: NextRequest) {
   return handle(async () => {
     const p = req.nextUrl.searchParams;
-    const q = p.get("q")?.trim();
-    if (!q) throw new UserFacingError("Enter search terms.");
+    const q = p.get("q")?.trim() ?? "";
     const startdt = p.get("startdt") || undefined;
     const enddt = p.get("enddt") || undefined;
     if ((startdt && !DATE.test(startdt)) || (enddt && !DATE.test(enddt))) {
@@ -19,6 +18,7 @@ export function GET(req: NextRequest) {
       .split(",")
       .map((f) => f.trim().toUpperCase())
       .filter(Boolean);
+    if (!q && forms.length === 0) throw new UserFacingError("Enter search terms or at least one form type.");
     const from = Math.max(0, Number(p.get("from") ?? 0) || 0);
     return Response.json(await fullTextSearch({ q, forms, startdt, enddt, from }));
   });

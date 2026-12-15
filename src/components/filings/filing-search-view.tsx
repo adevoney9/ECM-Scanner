@@ -101,16 +101,17 @@ export function FilingSearchView() {
           className="grid gap-3 md:grid-cols-[minmax(0,1fr)_10rem_10rem_10rem_auto] md:items-end"
           onSubmit={(e) => {
             e.preventDefault();
-            run(form);
+            // A forms-only search with no dates would return filings from every year; default to the last 30 days.
+            run(!form.q.trim() && !form.startdt ? { ...form, startdt: isoDaysAgo(30) } : form);
           }}
         >
           <label className="block">
-            <span className="eyebrow">Search terms</span>
+            <span className="eyebrow">Search terms (optional)</span>
             <input
               className="input mt-1"
               value={form.q}
               onChange={(e) => setForm({ ...form, q: e.target.value })}
-              placeholder='e.g. "at the market" biotech'
+              placeholder='Leave blank to search by form type only'
             />
           </label>
           <label className="block">
@@ -140,12 +141,12 @@ export function FilingSearchView() {
               onChange={(e) => setForm({ ...form, enddt: e.target.value })}
             />
           </label>
-          <button className="btn btn-primary" disabled={!form.q.trim() || loading}>
+          <button className="btn btn-primary" disabled={(!form.q.trim() && !form.forms.trim()) || loading}>
             {loading ? <Spinner /> : <Search className="size-4" />} Search
           </button>
         </form>
         <p className="mt-2 text-xs text-faint">
-          Use quotes for exact phrases; OR between alternatives. Separate form types with commas.
+          Search terms are optional: enter just form types (e.g. 424B5, S-3) to list every recent filing of that type. With no dates, form-only searches cover the last 30 days. Use quotes for exact phrases; OR between alternatives.
         </p>
       </Card>
 
