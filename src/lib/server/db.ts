@@ -396,12 +396,16 @@ function toFilingEvent(r: Row): FilingEvent {
 }
 
 /** Inserts the event unless (accession, cik) is already recorded. Returns true when it was new. */
-export function insertFilingEvent(e: Omit<FilingEvent, "id" | "detectedAt" | "seen">): boolean {
+export function insertFilingEvent(
+  e: Omit<FilingEvent, "id" | "detectedAt" | "seen">,
+  /** Pass `old: true` for filings found late (a backfill): they're recorded as already seen and emailed, so they don't raise alerts. */
+  opts: { old?: boolean } = {},
+): boolean {
   const res = db()
     .prepare(
       `INSERT OR IGNORE INTO filing_events (id, accession, cik, ticker, company_name, form, filing_date, filed_at,
                                             url, description, source, prospect_id, detected_at, seen)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       newId(),
@@ -417,7 +421,9 @@ export function insertFilingEvent(e: Omit<FilingEvent, "id" | "detectedAt" | "se
       e.source,
       e.prospectId,
       new Date().toISOString(),
+      opts.old ? 1 : 0,
     );
+  if (opts.old) db().prepare("UPDATE filing_events SET emailed = 1 WHERE accession = ? AND cik = ?").run(e.accession, e.cik);
   return Number(res.changes) > 0;
 }
 

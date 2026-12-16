@@ -1,7 +1,7 @@
 import type { FilingPollResult, Prospect } from "@/lib/types";
 import { addActivity, insertFilingEvent, listProspects, listUnemailedFilingEvents, markFilingEventsEmailed, transaction } from "./db";
 import { emailConfigured, sendFilingDigest } from "./email";
-import { getCurrentFilings, getRecentFilings, tickerByCik, type RecentFiling } from "./edgar";
+import { fullTextSearch, getCurrentFilings, getRecentFilings, tickerByCik, type RecentFiling } from "./edgar";
 
 /**
  * Detects new EDGAR filings relevant to equity capital markets work.
@@ -18,7 +18,19 @@ const DISCOVERY_PATTERN = /^(424B5|S-3|F-3)/;
 const PROSPECT_LOOKBACK_DAYS = 14;
 const MIN_POLL_INTERVAL_MS = 60_000;
 
-const g = globalThis as unknown as { __filingPoll?: { at: number; run: Promise<FilingPollResult> } };
+/**
+ * The live feed above only shows the newest ~100 filings, so anything filed while the app wasn't running is gone from
+ * it. Once an hour (and on the first poll after the server starts) search EDGAR for the last few days of these
+ * forms and add whatever we don't have yet.
+ */
+const BACKFILL_DAYS = 30;
+const BACKFILL_EVERY_MS = 3_600_000;
+const BACKFILL_FORMS = ["S-3", "S-3ASR", "S-3MEF", "F-3", "F-3ASR", "F-3MEF", "424B5"];
+const BACKFILL_MAX_PAGES = 15; // up to 1500 filings per form
+/** Filings from the last couple of days still raise an alert when found late; older ones are just filled in quietly. */
+const ALERT_IF_FILED_WITHIN_DAYS = 2;
+
+const g = globalThis as unknown as { __filingPoll?: { at: number; run: Promise<FilingPollResult> }; __filingBackfill30At?: number };
 
 /** Runs a poll, sharing the result with concurrent callers and refusing to hit the SEC more than once a minute. */
 export function pollFilings(): Promise<FilingPollResult> {
@@ -85,6 +97,17 @@ async function doPoll(): Promise<FilingPollResult> {
     errors.push(`discovery: ${e instanceof Error ? e.message : String(e)}`);
   }
 
+  // 2b. Catch up on anything the live feed missed.
+  let backfilled = 0;
+  if (Date.now() - (g.__filingBackfill30At ?? 0) > BACKFILL_EVERY_MS) {
+    try {
+      backfilled = await backfill(byCik, errors);
+      g.__filingBackfill30At = Date.now();
+    } catch (e) {
+      errors.push(`backfill: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   // 3. Email anything not yet sent. Failures leave events unsent so the next poll retries them.
   let emailed = 0;
   if (emailConfigured()) {
@@ -107,6 +130,7 @@ async function doPoll(): Promise<FilingPollResult> {
     newDiscoveryEvents,
     errors,
     emailed,
+    backfilled,
   };
 }
 
@@ -124,4 +148,41 @@ function toEvent(f: RecentFiling, ticker: string | null, source: "prospect" | "d
     source,
     prospectId,
   };
+}
+
+async function backfill(byCik: Map<string, Prospect>, errors: string[]): Promise<number> {
+  const tickers = await tickerByCik();
+  const startdt = new Date(Date.now() - BACKFILL_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const alertAfter = new Date(Date.now() - ALERT_IF_FILED_WITHIN_DAYS * 86_400_000).toISOString().slice(0, 10);
+  let added = 0;
+  for (const form of BACKFILL_FORMS) {
+    try {
+      for (let page = 0; page < BACKFILL_MAX_PAGES; page++) {
+        const res = await fullTextSearch({ q: "", forms: [form], startdt, from: page * 100 });
+        for (const h of res.hits) {
+          if (!h.cik || !h.accession) continue;
+          const prospect = byCik.get(h.cik);
+          const filing: RecentFiling = {
+            cik: h.cik,
+            companyName: h.companyName,
+            accession: h.accession,
+            form: h.form,
+            filingDate: h.fileDate,
+            filedAt: null,
+            url: h.url ?? `https://www.sec.gov/Archives/edgar/data/${Number(h.cik)}/${h.accession.replace(/-/g, "")}/${h.accession}-index.htm`,
+            description: null,
+          };
+          const inserted = insertFilingEvent(
+            toEvent(filing, prospect?.ticker ?? h.ticker ?? tickers.get(h.cik) ?? null, prospect ? "prospect" : "discovery", prospect?.id ?? null),
+            { old: h.fileDate < alertAfter },
+          );
+          if (inserted) added++;
+        }
+        if ((page + 1) * 100 >= res.total) break;
+      }
+    } catch (e) {
+      errors.push(`backfill ${form}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return added;
 }

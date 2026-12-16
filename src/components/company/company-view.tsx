@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Empty, ErrorNote, Skeleton } from "@/components/ui/states";
 import { AnalysisCard } from "./analysis-card";
+import { AskPanel } from "./ask-panel";
 import { AtmReadiness } from "./atm-readiness";
 import { ContactsPanel } from "./contacts-panel";
 import { FilingsTable } from "./filings-table";
@@ -141,6 +142,8 @@ export function CompanyView({ ticker: rawTicker }: { ticker: string }) {
           <Card title="Price">
             <PriceChart symbol={ticker} defaultRange="1y" height={260} />
           </Card>
+
+          <AskPanel ticker={ticker} />
 
           <Card
             title="SEC filings"

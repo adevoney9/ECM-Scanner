@@ -32,7 +32,7 @@ Rules:
 
 let client: Anthropic | null = null;
 
-function getClient(): Anthropic {
+export function getClient(): Anthropic {
   if (client) return client;
   if (!process.env.ANTHROPIC_API_KEY?.trim()) {
     throw new UserFacingError(
@@ -44,7 +44,7 @@ function getClient(): Anthropic {
   return client;
 }
 
-function translateError(error: unknown): unknown {
+export function translateError(error: unknown): unknown {
   if (error instanceof Anthropic.AuthenticationError) {
     return new UserFacingError("Claude rejected the API key. Check ANTHROPIC_API_KEY in .env.local.", 401);
   }

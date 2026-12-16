@@ -257,6 +257,8 @@ export interface FilingPollResult {
   errors: string[];
   /** Filings included in an alert email this run (0 when email isn't configured or nothing was new). */
   emailed: number;
+  /** Filings recovered by the hourly catch-up search of the last 30 days (missed while the app was closed). */
+  backfilled: number;
 }
 
 // ---------- ATM reports ----------
