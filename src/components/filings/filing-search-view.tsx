@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { ExternalLink, FileSearch, Plus, Search } from "lucide-react";
 import { fmtDate } from "@/lib/format";
-import type { FullTextResults } from "@/lib/types";
-import { useFetch } from "@/lib/use-fetch";
+import type { FullTextHit, FullTextResults } from "@/lib/types";
+import { fetchJson } from "@/lib/use-fetch";
 import { AddProspectDialog } from "@/components/pipeline/add-prospect-dialog";
 import { FormBadge } from "@/components/ui/badge";
 import { Card, PageHeader } from "@/components/ui/card";
@@ -60,21 +60,43 @@ export function FilingSearchView() {
   // Dates are filled in when a preset is clicked (not at render time, which Next.js prerenders).
   const [form, setForm] = useState<Query>({ ...PRESETS[0].query, startdt: "", enddt: "" });
   const [submitted, setSubmitted] = useState<Query | null>(null);
-  const [page, setPage] = useState(0);
   const [addTicker, setAddTicker] = useState<string | null>(null);
 
-  const url = submitted
-    ? `/api/edgar/search?${new URLSearchParams({ ...submitted, from: String(page * PAGE_SIZE) })}`
-    : null;
-  const { data, error, loading } = useFetch<FullTextResults>(url);
+  // Results accumulate across "Load more" clicks and are de-duplicated by filing, because EDGAR returns one hit
+  // per document (a filing's main document and exhibits can land on different pages).
+  const [hits, setHits] = useState<FullTextHit[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [nextFrom, setNextFrom] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  async function load(q: Query, from: number, replace: boolean) {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchJson<FullTextResults>(`/api/edgar/search?${new URLSearchParams({ ...q, from: String(from) })}`);
+      setTotal(res.total);
+      setNextFrom(from + PAGE_SIZE);
+      setHits((prev) => {
+        const seen = new Set((replace ? [] : (prev ?? [])).map((h) => `${h.accession}|${h.cik}`));
+        const fresh = res.hits.filter((h) => !seen.has(`${h.accession}|${h.cik}`));
+        return replace ? fresh : [...(prev ?? []), ...fresh];
+      });
+    } catch (e) {
+      setError(e as Error);
+    } finally {
+      setLoading(false);
+    }
+  }
 
   function run(q: Query) {
     setForm(q);
     setSubmitted(q);
-    setPage(0);
+    setHits(null);
+    void load(q, 0, true);
   }
 
-  const totalPages = data ? Math.ceil(Math.min(data.total, 10_000) / PAGE_SIZE) : 0;
+  const hasMore = hits !== null && nextFrom < Math.min(total, 10_000);
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-6 p-6 lg:p-8">
@@ -158,30 +180,16 @@ export function FilingSearchView() {
             Results link to each filing on SEC.gov, to the company&apos;s research page, and straight into your pipeline.
           </Empty>
         </div>
-      ) : loading && !data ? (
+      ) : error && !hits ? null : !hits ? (
         <Skeleton className="h-96" />
-      ) : data ? (
+      ) : (
         <Card
-          title={`${data.total.toLocaleString()}${data.total >= 10_000 ? "+" : ""} filings`}
-          subtitle={`Page ${page + 1} of ${Math.max(totalPages, 1)}`}
-          action={
-            totalPages > 1 && (
-              <>
-                <button className="btn btn-secondary btn-sm" disabled={page === 0 || loading} onClick={() => setPage(page - 1)}>
-                  Previous
-                </button>
-                <button
-                  className="btn btn-secondary btn-sm"
-                  disabled={page + 1 >= totalPages || loading}
-                  onClick={() => setPage(page + 1)}
-                >
-                  Next
-                </button>
-              </>
-            )
-          }
+          title={`${hits.length.toLocaleString()} filings shown`}
+          subtitle={`${total.toLocaleString()}${total >= 10_000 ? "+" : ""} ${
+            submitted.q.trim() ? "matching documents on EDGAR (a filing's exhibits count separately)" : "filings on EDGAR"
+          }`}
         >
-          {data.hits.length === 0 ? (
+          {hits.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted">No filings match.</p>
           ) : (
             <div className="-mx-5 overflow-x-auto">
@@ -196,7 +204,7 @@ export function FilingSearchView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.hits.map((h) => (
+                  {hits.map((h) => (
                     <tr key={h.id}>
                       <td className="pl-5! whitespace-nowrap text-muted">{fmtDate(h.fileDate)}</td>
                       <td className="max-w-xs">
@@ -240,8 +248,15 @@ export function FilingSearchView() {
               </table>
             </div>
           )}
+          {hasMore && (
+            <div className="mt-4 flex justify-center">
+              <button className="btn btn-secondary" disabled={loading} onClick={() => submitted && load(submitted, nextFrom, false)}>
+                {loading ? <Spinner /> : null} Load more
+              </button>
+            </div>
+          )}
         </Card>
-      ) : null}
+      )}
 
       <AddProspectDialog
         open={addTicker !== null}

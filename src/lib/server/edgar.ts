@@ -42,8 +42,15 @@ function userAgent(): string {
 
 async function secFetch(url: string): Promise<Response> {
   const headers = { "User-Agent": userAgent(), Accept: "application/json, text/html;q=0.9, */*;q=0.8" };
-  await throttle();
-  const res = await fetch(url, { headers, cache: "no-store" });
+  // The SEC's servers return brief 502/503/504s under load, most often on deep search pages: retry a couple of times.
+  let res: Response | undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await throttle();
+    res = await fetch(url, { headers, cache: "no-store" });
+    if (![502, 503, 504].includes(res.status)) break;
+    await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+  }
+  if (!res) throw new UserFacingError("SEC EDGAR did not respond.", 502);
   if (res.status === 404) throw new UserFacingError("Not found on SEC EDGAR.", 404);
   if (res.status === 403) {
     throw new UserFacingError(
@@ -546,6 +553,31 @@ export interface FullTextQuery {
   from?: number;
 }
 
+/**
+ * EDGAR full-text search returns one hit per DOCUMENT, and one S-3 can have several (the registration statement,
+ * the legal opinion, the fee table…), which looks like duplicate rows. Keep one row per filing, preferring its main
+ * document. A filing matched only through an exhibit links to the filing's index page instead.
+ */
+function collapseToFilings(hits: FullTextHit[], raw: EftsHit[]): FullTextHit[] {
+  const fileType = new Map(raw.map((r) => [r._id, r._source.file_type ?? ""]));
+  const isExhibit = (h: FullTextHit) => /^EX-/i.test(fileType.get(h.id) ?? "");
+  const byFiling = new Map<string, FullTextHit>();
+  for (const h of hits) {
+    const key = `${h.accession}|${h.cik}`;
+    const prev = byFiling.get(key);
+    if (!prev || (isExhibit(prev) && !isExhibit(h))) byFiling.set(key, h);
+  }
+  return [...byFiling.values()].map((h) =>
+    isExhibit(h) && h.cik
+      ? {
+          ...h,
+          url: `https://www.sec.gov/Archives/edgar/data/${Number(h.cik)}/${h.accession.replace(/-/g, "")}/${h.accession}-index.htm`,
+          description: `Matched in an exhibit (${fileType.get(h.id)})`,
+        }
+      : h,
+  );
+}
+
 export async function fullTextSearch(query: FullTextQuery): Promise<FullTextResults> {
   const params = new URLSearchParams({ q: query.q });
   if (query.forms?.length) params.set("forms", query.forms.join(","));
@@ -583,6 +615,6 @@ export async function fullTextSearch(query: FullTextQuery): Promise<FullTextResu
     });
     // EDGAR ranks by relevance; newest-first is more useful for sourcing.
     hits.sort((a, b) => b.fileDate.localeCompare(a.fileDate));
-    return { total: num(data.hits?.total?.value) ?? hits.length, hits };
+    return { total: num(data.hits?.total?.value) ?? hits.length, hits: collapseToFilings(hits, data.hits?.hits ?? []) };
   });
 }
