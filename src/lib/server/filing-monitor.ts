@@ -1,5 +1,5 @@
 import type { FilingPollResult, Prospect } from "@/lib/types";
-import { addActivity, insertFilingEvent, listProspects, listUnemailedFilingEvents, markFilingEventsEmailed, transaction } from "./db";
+import { addActivity, insertFilingEvent, listProspects, listUnemailedFilingEvents, markFilingEventsEmailed } from "./db";
 import { emailConfigured, sendFilingDigest } from "./email";
 import { fullTextSearch, getCurrentFilings, getRecentFilings, tickerByCik, type RecentFiling } from "./edgar";
 
@@ -43,7 +43,7 @@ export function pollFilings(): Promise<FilingPollResult> {
 
 async function doPoll(): Promise<FilingPollResult> {
   const errors: string[] = [];
-  const prospects = listProspects().filter((p) => p.cik);
+  const prospects = (await listProspects()).filter((p) => p.cik);
   const byCik = new Map<string, Prospect>(prospects.map((p) => [p.cik!, p]));
   let newProspectEvents = 0;
   let newDiscoveryEvents = 0;
@@ -54,18 +54,15 @@ async function doPoll(): Promise<FilingPollResult> {
     try {
       const filings = (await getRecentFilings(p.cik!, since)).filter((f) => PROSPECT_FORMS.test(f.form));
       for (const f of filings) {
-        const isNew = transaction(() => {
-          const inserted = insertFilingEvent(toEvent(f, p.ticker, "prospect", p.id));
-          if (inserted) {
-            addActivity(p.id, {
-              at: new Date().toISOString(),
-              kind: "update",
-              text: `New ${f.form} filed on EDGAR (${f.filingDate})`,
-            });
-          }
-          return inserted;
-        });
-        if (isNew) newProspectEvents++;
+        const isNew = await insertFilingEvent(toEvent(f, p.ticker, "prospect", p.id));
+        if (isNew) {
+          await addActivity(p.id, {
+            at: new Date().toISOString(),
+            kind: "update",
+            text: `New ${f.form} filed on EDGAR (${f.filingDate})`,
+          });
+          newProspectEvents++;
+        }
       }
     } catch (e) {
       errors.push(`${p.ticker}: ${e instanceof Error ? e.message : String(e)}`);
@@ -81,7 +78,7 @@ async function doPoll(): Promise<FilingPollResult> {
         for (const f of await getCurrentFilings(form)) {
           if (!DISCOVERY_PATTERN.test(f.form)) continue;
           const prospect = byCik.get(f.cik);
-          const inserted = insertFilingEvent(
+          const inserted = await insertFilingEvent(
             toEvent(f, prospect?.ticker ?? tickers.get(f.cik) ?? null, prospect ? "prospect" : "discovery", prospect?.id ?? null),
           );
           if (inserted) {
@@ -111,11 +108,11 @@ async function doPoll(): Promise<FilingPollResult> {
   // 3. Email anything not yet sent. Failures leave events unsent so the next poll retries them.
   let emailed = 0;
   if (emailConfigured()) {
-    const pending = listUnemailedFilingEvents(process.env.ALERT_EMAIL_DISCOVERY?.toLowerCase() === "true");
+    const pending = await listUnemailedFilingEvents(process.env.ALERT_EMAIL_DISCOVERY?.toLowerCase() === "true");
     if (pending.length) {
       try {
         await sendFilingDigest(pending);
-        markFilingEventsEmailed(pending.map((e) => e.id));
+        await markFilingEventsEmailed(pending.map((e) => e.id));
         emailed = pending.length;
       } catch (e) {
         errors.push(`email: ${e instanceof Error ? e.message : String(e)}`);
@@ -172,7 +169,7 @@ async function backfill(byCik: Map<string, Prospect>, errors: string[]): Promise
             url: h.url ?? `https://www.sec.gov/Archives/edgar/data/${Number(h.cik)}/${h.accession.replace(/-/g, "")}/${h.accession}-index.htm`,
             description: null,
           };
-          const inserted = insertFilingEvent(
+          const inserted = await insertFilingEvent(
             toEvent(filing, prospect?.ticker ?? h.ticker ?? tickers.get(h.cik) ?? null, prospect ? "prospect" : "discovery", prospect?.id ?? null),
             { old: h.fileDate < alertAfter },
           );

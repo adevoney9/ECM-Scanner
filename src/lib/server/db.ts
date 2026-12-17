@@ -1,25 +1,21 @@
-import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { Client, InValue } from "@libsql/client";
 import type { AnalysisResult } from "@/lib/analysis-schema";
 import type { ActivityEntry, Contact, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
 import { UserFacingError } from "./http";
 
 /**
- * Local SQLite database, using Node's built-in `node:sqlite` (no native build step).
- * Default location: ./data/ecm.db. Set ECM_DB_PATH in .env.local to keep it elsewhere,
- * e.g. outside a OneDrive/Dropbox folder, since sync clients can interfere with SQLite's lock files.
- *
- * node:sqlite is synchronous, so each exported function runs to completion without
- * interleaving with other requests; `transaction()` groups several writes atomically.
+ * Database access through libSQL (SQLite-compatible).
+ *  - Hosted: set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN (a Turso database). Used on Vercel.
+ *  - Local: with neither set, a SQLite file at ./data/ecm.db (or ECM_DB_PATH) is used.
+ * Every function is async because a hosted database is reached over the network.
  */
 
 const DB_PATH = process.env.ECM_DB_PATH?.trim() || path.join(process.cwd(), "data", "ecm.db");
-const LEGACY_JSON_PATH = path.join(process.cwd(), "data", "db.json");
 
 // ---------- schema & migrations ----------
 
-/** Append new migrations to the end; never edit one that has shipped. PRAGMA user_version tracks progress. */
+/** Append new migrations to the end; never edit one that has shipped. The `_meta` table tracks progress. */
 const MIGRATIONS: string[] = [
   `
   CREATE TABLE prospects (
@@ -129,60 +125,78 @@ const MIGRATIONS: string[] = [
   `,
 ];
 
-function migrate(db: DatabaseSync): void {
-  const { user_version: version } = db.prepare("PRAGMA user_version").get() as { user_version: number };
-  for (let v = version; v < MIGRATIONS.length; v++) {
-    transactionOn(db, () => {
-      db.exec(MIGRATIONS[v]);
-      db.exec(`PRAGMA user_version = ${v + 1}`);
-    });
+async function connect(): Promise<Client> {
+  const url = process.env.TURSO_DATABASE_URL?.trim();
+  if (url) {
+    // The web build has no native code, so it runs on serverless hosts.
+    const { createClient } = await import("@libsql/client/web");
+    return createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN?.trim() });
   }
-}
-
-function open(): DatabaseSync {
+  const { mkdirSync } = await import("node:fs");
   mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  const db = new DatabaseSync(DB_PATH);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
-  migrate(db);
-  importLegacyJson(db);
-  return db;
+  const { createClient } = await import("@libsql/client");
+  return createClient({ url: `file:${DB_PATH.replace(/\\/g, "/")}` });
 }
 
-// One connection per server process, kept across dev hot reloads.
-const g = globalThis as unknown as { __ecmDb?: DatabaseSync; __ecmMigrated?: number };
-function db(): DatabaseSync {
-  const conn = (g.__ecmDb ??= open());
-  // After a dev hot reload the connection outlives the module: apply any migrations added since it was opened.
-  if (g.__ecmMigrated !== MIGRATIONS.length) {
-    migrate(conn);
-    g.__ecmMigrated = MIGRATIONS.length;
+async function migrate(c: Client): Promise<void> {
+  await c.execute("CREATE TABLE IF NOT EXISTS _meta (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL)");
+  let version: number;
+  const row = (await c.execute("SELECT version FROM _meta WHERE id = 1")).rows[0];
+  if (row) {
+    version = Number(row[0]);
+  } else {
+    // A database created by the earlier local-only version tracked progress in PRAGMA user_version.
+    let legacy = 0;
+    try {
+      legacy = Number((await c.execute("PRAGMA user_version")).rows[0]?.[0] ?? 0);
+    } catch {
+      /* hosted databases may not support it */
+    }
+    version = legacy;
+    await c.execute({ sql: "INSERT INTO _meta (id, version) VALUES (1, ?)", args: [version] });
   }
-  return conn;
-}
-
-function transactionOn<T>(conn: DatabaseSync, fn: () => T): T {
-  if (conn.isTransaction) return fn(); // already inside one: join it
-  conn.exec("BEGIN IMMEDIATE");
-  try {
-    const result = fn();
-    conn.exec("COMMIT");
-    return result;
-  } catch (error) {
-    conn.exec("ROLLBACK");
-    throw error;
+  for (let v = version; v < MIGRATIONS.length; v++) {
+    await c.executeMultiple(MIGRATIONS[v]);
+    await c.execute({ sql: "UPDATE _meta SET version = ? WHERE id = 1", args: [v + 1] });
   }
 }
 
-/** Run several reads/writes atomically. */
-export function transaction<T>(fn: () => T): T {
-  return transactionOn(db(), fn);
+// One connection per server process, kept across dev hot reloads; migrations run once (and again if new ones are added).
+const g = globalThis as unknown as { __ecmClient?: Promise<Client>; __ecmMigrated?: Promise<void>; __ecmMigratedCount?: number };
+
+async function client(): Promise<Client> {
+  const c = await (g.__ecmClient ??= connect());
+  if (g.__ecmMigratedCount !== MIGRATIONS.length) {
+    g.__ecmMigratedCount = MIGRATIONS.length;
+    g.__ecmMigrated = migrate(c);
+  }
+  await g.__ecmMigrated;
+  return c;
+}
+
+type Row = Record<string, unknown>;
+
+/** Runs a query and returns rows as plain objects. */
+async function all(sql: string, args: InValue[] = []): Promise<Row[]> {
+  const res = await (await client()).execute({ sql, args });
+  return res.rows.map((r) => Object.fromEntries(res.columns.map((col, i) => [col, r[i]])));
+}
+async function one(sql: string, args: InValue[] = []): Promise<Row | undefined> {
+  return (await all(sql, args))[0];
+}
+/** Runs a write and returns how many rows it changed. */
+async function run(sql: string, args: InValue[] = []): Promise<number> {
+  return (await (await client()).execute({ sql, args })).rowsAffected;
+}
+/** Several writes applied together: all succeed or none do. */
+async function batch(stmts: { sql: string; args?: InValue[] }[]): Promise<void> {
+  if (stmts.length === 0) return;
+  await (await client()).batch(stmts.map((s) => ({ sql: s.sql, args: s.args ?? [] })), "write");
 }
 
 export const newId = (): string => crypto.randomUUID();
 
 // ---------- row mapping ----------
-
-type Row = Record<string, unknown>;
 
 const parseJson = <T>(v: unknown, fallback: T): T => {
   if (typeof v !== "string") return fallback;
@@ -233,21 +247,20 @@ function toAnalysis(r: Row): FilingAnalysis {
   };
 }
 
+
 // Newest first; rowid breaks ties between entries written in the same request.
 const ACTIVITY_ORDER = "ORDER BY at DESC, rowid DESC";
 
-function activityFor(prospectId: string): ActivityEntry[] {
-  return (db().prepare(`SELECT * FROM activity WHERE prospect_id = ? ${ACTIVITY_ORDER}`).all(prospectId) as Row[]).map(
-    toActivity,
-  );
+async function activityFor(prospectId: string): Promise<ActivityEntry[]> {
+  return (await all(`SELECT * FROM activity WHERE prospect_id = ? ${ACTIVITY_ORDER}`, [prospectId])).map(toActivity);
 }
 
 // ---------- prospects ----------
 
-export function listProspects(): Prospect[] {
-  const rows = db().prepare("SELECT * FROM prospects ORDER BY created_at").all() as Row[];
+export async function listProspects(): Promise<Prospect[]> {
+  const rows = await all("SELECT * FROM prospects ORDER BY created_at");
   const byProspect = new Map<string, ActivityEntry[]>();
-  for (const a of db().prepare(`SELECT * FROM activity ${ACTIVITY_ORDER}`).all() as Row[]) {
+  for (const a of await all(`SELECT * FROM activity ${ACTIVITY_ORDER}`)) {
     const list = byProspect.get(String(a.prospect_id)) ?? [];
     list.push(toActivity(a));
     byProspect.set(String(a.prospect_id), list);
@@ -255,30 +268,31 @@ export function listProspects(): Prospect[] {
   return rows.map((r) => toProspect(r, byProspect.get(String(r.id)) ?? []));
 }
 
-export function getProspect(id: string): Prospect | null {
-  const row = db().prepare("SELECT * FROM prospects WHERE id = ?").get(id) as Row | undefined;
-  return row ? toProspect(row, activityFor(id)) : null;
+export async function getProspect(id: string): Promise<Prospect | null> {
+  const row = await one("SELECT * FROM prospects WHERE id = ?", [id]);
+  return row ? toProspect(row, await activityFor(id)) : null;
 }
 
-export function findProspect(ticker: string, cik: string | null): Prospect | null {
-  const row = db()
-    .prepare("SELECT * FROM prospects WHERE ticker = ? OR (? IS NOT NULL AND cik = ?) LIMIT 1")
-    .get(ticker, cik, cik) as Row | undefined;
-  return row ? toProspect(row, activityFor(String(row.id))) : null;
+export async function findProspect(ticker: string, cik: string | null): Promise<Prospect | null> {
+  const row = await one("SELECT * FROM prospects WHERE ticker = ? OR (? IS NOT NULL AND cik = ?) LIMIT 1", [ticker, cik, cik]);
+  return row ? toProspect(row, await activityFor(String(row.id))) : null;
 }
 
-export function insertProspect(p: Prospect): Prospect {
-  return transaction(() => {
-    if (db().prepare("SELECT 1 FROM prospects WHERE ticker = ?").get(p.ticker)) {
-      throw new UserFacingError(`${p.ticker} is already in the pipeline.`, 409);
-    }
-    db()
-      .prepare(
-        `INSERT INTO prospects (id, ticker, name, cik, stage, priority, target_raise_usd, tags, notes, snapshot,
-                                created_at, updated_at, stage_changed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+const activityInsert = (prospectId: string, entry: Omit<ActivityEntry, "id"> & { id?: string }) => ({
+  sql: "INSERT INTO activity (id, prospect_id, at, kind, text) VALUES (?, ?, ?, ?, ?)",
+  args: [entry.id ?? newId(), prospectId, entry.at, entry.kind, entry.text] as InValue[],
+});
+
+export async function insertProspect(p: Prospect): Promise<Prospect> {
+  if (await one("SELECT 1 FROM prospects WHERE ticker = ?", [p.ticker])) {
+    throw new UserFacingError(`${p.ticker} is already in the pipeline.`, 409);
+  }
+  await batch([
+    {
+      sql: `INSERT INTO prospects (id, ticker, name, cik, stage, priority, target_raise_usd, tags, notes, snapshot,
+                                   created_at, updated_at, stage_changed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
         p.id,
         p.ticker,
         p.name,
@@ -292,10 +306,11 @@ export function insertProspect(p: Prospect): Prospect {
         p.createdAt,
         p.updatedAt,
         p.stageChangedAt,
-      );
-    for (const a of [...p.activity].reverse()) addActivity(p.id, a);
-    return getProspect(p.id)!;
-  });
+      ],
+    },
+    ...[...p.activity].reverse().map((a) => activityInsert(p.id, a)),
+  ]);
+  return (await getProspect(p.id))!;
 }
 
 export interface ProspectFields {
@@ -320,44 +335,42 @@ const COLUMN: Record<keyof ProspectFields, string> = {
   updatedAt: "updated_at",
 };
 
-export function updateProspect(id: string, fields: ProspectFields): void {
+export async function updateProspect(id: string, fields: ProspectFields): Promise<void> {
   const entries = Object.entries(fields).filter(([, v]) => v !== undefined) as [keyof ProspectFields, unknown][];
   if (entries.length === 0) return;
   const sets = entries.map(([k]) => `${COLUMN[k]} = ?`).join(", ");
   const values = entries.map(([k, v]) =>
     k === "tags" || k === "snapshot" ? (v == null ? null : JSON.stringify(v)) : v,
-  ) as SQLInputValue[];
-  db().prepare(`UPDATE prospects SET ${sets} WHERE id = ?`).run(...values, id);
+  ) as InValue[];
+  await run(`UPDATE prospects SET ${sets} WHERE id = ?`, [...values, id]);
 }
 
-export function deleteProspect(id: string): boolean {
-  // Activity rows go with it (ON DELETE CASCADE).
-  return Number(db().prepare("DELETE FROM prospects WHERE id = ?").run(id).changes) > 0;
+export async function deleteProspect(id: string): Promise<boolean> {
+  // Delete the activity explicitly rather than relying on foreign-key cascade settings of the host.
+  await run("DELETE FROM activity WHERE prospect_id = ?", [id]);
+  return (await run("DELETE FROM prospects WHERE id = ?", [id])) > 0;
 }
 
-export function addActivity(prospectId: string, entry: Omit<ActivityEntry, "id"> & { id?: string }): void {
-  db()
-    .prepare("INSERT INTO activity (id, prospect_id, at, kind, text) VALUES (?, ?, ?, ?, ?)")
-    .run(entry.id ?? newId(), prospectId, entry.at, entry.kind, entry.text);
+export async function addActivity(prospectId: string, entry: Omit<ActivityEntry, "id"> & { id?: string }): Promise<void> {
+  const s = activityInsert(prospectId, entry);
+  await run(s.sql, s.args);
 }
 
 // ---------- analyses ----------
 
-export function listAnalyses({ cik, limit = 100 }: { cik?: string | null; limit?: number } = {}): FilingAnalysis[] {
+export async function listAnalyses({ cik, limit = 100 }: { cik?: string | null; limit?: number } = {}): Promise<FilingAnalysis[]> {
   const rows = cik
-    ? db().prepare("SELECT * FROM analyses WHERE cik = ? ORDER BY created_at DESC LIMIT ?").all(cik, limit)
-    : db().prepare("SELECT * FROM analyses ORDER BY created_at DESC LIMIT ?").all(limit);
-  return (rows as Row[]).map(toAnalysis);
+    ? await all("SELECT * FROM analyses WHERE cik = ? ORDER BY created_at DESC LIMIT ?", [cik, limit])
+    : await all("SELECT * FROM analyses ORDER BY created_at DESC LIMIT ?", [limit]);
+  return rows.map(toAnalysis);
 }
 
-export function insertAnalysis(a: FilingAnalysis): void {
-  db()
-    .prepare(
-      `INSERT INTO analyses (id, cik, ticker, company_name, accession, form, filing_date, url, model, created_at,
-                             result, input_tokens, output_tokens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
+export async function insertAnalysis(a: FilingAnalysis): Promise<void> {
+  await run(
+    `INSERT INTO analyses (id, cik, ticker, company_name, accession, form, filing_date, url, model, created_at,
+                           result, input_tokens, output_tokens)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
       a.id,
       a.cik,
       a.ticker,
@@ -371,7 +384,8 @@ export function insertAnalysis(a: FilingAnalysis): void {
       JSON.stringify(a.result),
       a.usage.inputTokens,
       a.usage.outputTokens,
-    );
+    ],
+  );
 }
 
 // ---------- filing events (EDGAR monitor) ----------
@@ -396,18 +410,16 @@ function toFilingEvent(r: Row): FilingEvent {
 }
 
 /** Inserts the event unless (accession, cik) is already recorded. Returns true when it was new. */
-export function insertFilingEvent(
+export async function insertFilingEvent(
   e: Omit<FilingEvent, "id" | "detectedAt" | "seen">,
   /** Pass `old: true` for filings found late (a backfill): they're recorded as already seen and emailed, so they don't raise alerts. */
   opts: { old?: boolean } = {},
-): boolean {
-  const res = db()
-    .prepare(
-      `INSERT OR IGNORE INTO filing_events (id, accession, cik, ticker, company_name, form, filing_date, filed_at,
-                                            url, description, source, prospect_id, detected_at, seen)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
+): Promise<boolean> {
+  const changed = await run(
+    `INSERT OR IGNORE INTO filing_events (id, accession, cik, ticker, company_name, form, filing_date, filed_at,
+                                          url, description, source, prospect_id, detected_at, seen, emailed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
       newId(),
       e.accession,
       e.cik,
@@ -422,9 +434,10 @@ export function insertFilingEvent(
       e.prospectId,
       new Date().toISOString(),
       opts.old ? 1 : 0,
-    );
-  if (opts.old) db().prepare("UPDATE filing_events SET emailed = 1 WHERE accession = ? AND cik = ?").run(e.accession, e.cik);
-  return Number(res.changes) > 0;
+      opts.old ? 1 : 0,
+    ],
+  );
+  return changed > 0;
 }
 
 /** The three form families shown on the Notifications page, as SQL conditions on `form`. */
@@ -435,57 +448,60 @@ export const FORM_FAMILIES = {
 } as const;
 export type FormFamily = keyof typeof FORM_FAMILIES;
 
-export function listFilingEvents({
+export async function listFilingEvents({
   source,
   family,
   unseenOnly = false,
   limit = 100,
-}: { source?: FilingEvent["source"]; family?: FormFamily; unseenOnly?: boolean; limit?: number } = {}): FilingEvent[] {
+}: { source?: FilingEvent["source"]; family?: FormFamily; unseenOnly?: boolean; limit?: number } = {}): Promise<FilingEvent[]> {
   const where = [source ? "source = ?" : "", family ? FORM_FAMILIES[family] : "", unseenOnly ? "seen = 0" : ""]
     .filter(Boolean)
     .join(" AND ");
   const sql = `SELECT * FROM filing_events ${where ? `WHERE ${where}` : ""} ORDER BY filing_date DESC, detected_at DESC LIMIT ?`;
-  const args: SQLInputValue[] = source ? [source, limit] : [limit];
-  return (db().prepare(sql).all(...args) as Row[]).map(toFilingEvent);
+  const args: InValue[] = source ? [source, limit] : [limit];
+  return (await all(sql, args)).map(toFilingEvent);
 }
 
-export function getFilingEventsByIds(ids: string[]): FilingEvent[] {
+export async function getFilingEventsByIds(ids: string[]): Promise<FilingEvent[]> {
   if (ids.length === 0) return [];
-  const rows = db()
-    .prepare(`SELECT * FROM filing_events WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY form, filing_date DESC`)
-    .all(...ids) as Row[];
+  const rows = await all(
+    `SELECT * FROM filing_events WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY form, filing_date DESC`,
+    ids,
+  );
   return rows.map(toFilingEvent);
 }
 
 /** Unseen counts per notification family (other forms, e.g. pipeline 8-Ks, aren't shown on that page). */
-export function countUnseenFilingEvents(): Record<FormFamily, number> & { total: number } {
-  const count = (cond: string) =>
-    Number((db().prepare(`SELECT COUNT(*) AS n FROM filing_events WHERE seen = 0 AND ${cond}`).get() as { n: number }).n);
-  const out = { "S-3": count(FORM_FAMILIES["S-3"]), "F-3": count(FORM_FAMILIES["F-3"]), "424B5": count(FORM_FAMILIES["424B5"]) };
+export async function countUnseenFilingEvents(): Promise<Record<FormFamily, number> & { total: number }> {
+  const count = async (cond: string) =>
+    Number((await one(`SELECT COUNT(*) AS n FROM filing_events WHERE seen = 0 AND ${cond}`))?.n ?? 0);
+  const out = {
+    "S-3": await count(FORM_FAMILIES["S-3"]),
+    "F-3": await count(FORM_FAMILIES["F-3"]),
+    "424B5": await count(FORM_FAMILIES["424B5"]),
+  };
   return { ...out, total: out["S-3"] + out["F-3"] + out["424B5"] };
 }
 
 /** Events detected in the last day that haven't been emailed yet, oldest first. */
-export function listUnemailedFilingEvents(includeDiscovery: boolean): FilingEvent[] {
+export async function listUnemailedFilingEvents(includeDiscovery: boolean): Promise<FilingEvent[]> {
   const cutoff = new Date(Date.now() - 86_400_000).toISOString();
   const sql = `SELECT * FROM filing_events WHERE emailed = 0 AND detected_at >= ? ${
     includeDiscovery ? "" : "AND source = 'prospect'"
   } ORDER BY detected_at, rowid`;
-  return (db().prepare(sql).all(cutoff) as Row[]).map(toFilingEvent);
+  return (await all(sql, [cutoff])).map(toFilingEvent);
 }
 
-export function markFilingEventsEmailed(ids: string[]): void {
-  const stmt = db().prepare("UPDATE filing_events SET emailed = 1 WHERE id = ?");
-  transaction(() => ids.forEach((id) => stmt.run(id)));
+export async function markFilingEventsEmailed(ids: string[]): Promise<void> {
+  await batch(ids.map((id) => ({ sql: "UPDATE filing_events SET emailed = 1 WHERE id = ?", args: [id] })));
 }
 
-export function markFilingEventsSeen(ids?: string[]): void {
+export async function markFilingEventsSeen(ids?: string[]): Promise<void> {
   if (!ids) {
-    db().exec("UPDATE filing_events SET seen = 1 WHERE seen = 0");
+    await run("UPDATE filing_events SET seen = 1 WHERE seen = 0");
     return;
   }
-  const stmt = db().prepare("UPDATE filing_events SET seen = 1 WHERE id = ?");
-  transaction(() => ids.forEach((id) => stmt.run(id)));
+  await batch(ids.map((id) => ({ sql: "UPDATE filing_events SET seen = 1 WHERE id = ?", args: [id] })));
 }
 
 // ---------- reports ----------
@@ -502,33 +518,32 @@ function toReportSummary(r: Row): ReportSummary {
   };
 }
 
-export function insertReport(r: Report): void {
-  db()
-    .prepare(
-      `INSERT INTO reports (id, ticker, cik, company_name, created_at, model, input_tokens, output_tokens, data)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(r.id, r.ticker, r.cik, r.companyName, r.createdAt, r.model, r.usage.inputTokens, r.usage.outputTokens, JSON.stringify(r.data));
+export async function insertReport(r: Report): Promise<void> {
+  await run(
+    `INSERT INTO reports (id, ticker, cik, company_name, created_at, model, input_tokens, output_tokens, data)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [r.id, r.ticker, r.cik, r.companyName, r.createdAt, r.model, r.usage.inputTokens, r.usage.outputTokens, JSON.stringify(r.data)],
+  );
 }
 
-export function listReports(): ReportSummary[] {
-  const rows = db()
-    .prepare("SELECT id, ticker, cik, company_name, created_at, model, input_tokens, output_tokens FROM reports ORDER BY created_at DESC")
-    .all() as Row[];
+export async function listReports(): Promise<ReportSummary[]> {
+  const rows = await all(
+    "SELECT id, ticker, cik, company_name, created_at, model, input_tokens, output_tokens FROM reports ORDER BY created_at DESC",
+  );
   return rows.map(toReportSummary);
 }
 
-export function getReport(id: string): Report | null {
-  const row = db().prepare("SELECT * FROM reports WHERE id = ?").get(id) as Row | undefined;
+export async function getReport(id: string): Promise<Report | null> {
+  const row = await one("SELECT * FROM reports WHERE id = ?", [id]);
   return row ? { ...toReportSummary(row), data: parseJson<ReportData>(row.data, {} as ReportData) } : null;
 }
 
-export function updateReportData(id: string, data: ReportData): void {
-  db().prepare("UPDATE reports SET data = ? WHERE id = ?").run(JSON.stringify(data), id);
+export async function updateReportData(id: string, data: ReportData): Promise<void> {
+  await run("UPDATE reports SET data = ? WHERE id = ?", [JSON.stringify(data), id]);
 }
 
-export function deleteReport(id: string): boolean {
-  return Number(db().prepare("DELETE FROM reports WHERE id = ?").run(id).changes) > 0;
+export async function deleteReport(id: string): Promise<boolean> {
+  return (await run("DELETE FROM reports WHERE id = ?", [id])) > 0;
 }
 
 // ---------- company stats cache (runway shown on the notifications list) ----------
@@ -540,31 +555,28 @@ export interface StoredCompanyStats {
   updatedAt: string;
 }
 
-export function getCompanyStatsRows(ciks: string[]): Map<string, StoredCompanyStats> {
+export async function getCompanyStatsRows(ciks: string[]): Promise<Map<string, StoredCompanyStats>> {
   const out = new Map<string, StoredCompanyStats>();
-  const stmt = db().prepare("SELECT * FROM company_stats WHERE cik = ?");
-  for (const cik of ciks) {
-    const r = stmt.get(cik) as Row | undefined;
-    if (r) {
-      out.set(cik, {
-        cik,
-        runwayMonths: (r.runway_months as number | null) ?? null,
-        cashFlowPositive: Number(r.cash_flow_positive) === 1,
-        updatedAt: String(r.updated_at),
-      });
-    }
+  if (ciks.length === 0) return out;
+  const rows = await all(`SELECT * FROM company_stats WHERE cik IN (${ciks.map(() => "?").join(",")})`, ciks);
+  for (const r of rows) {
+    out.set(String(r.cik), {
+      cik: String(r.cik),
+      runwayMonths: (r.runway_months as number | null) ?? null,
+      cashFlowPositive: Number(r.cash_flow_positive) === 1,
+      updatedAt: String(r.updated_at),
+    });
   }
   return out;
 }
 
-export function upsertCompanyStats(s: Omit<StoredCompanyStats, "updatedAt">): void {
-  db()
-    .prepare(
-      `INSERT INTO company_stats (cik, runway_months, cash_flow_positive, updated_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(cik) DO UPDATE SET runway_months = excluded.runway_months,
-         cash_flow_positive = excluded.cash_flow_positive, updated_at = excluded.updated_at`,
-    )
-    .run(s.cik, s.runwayMonths, s.cashFlowPositive ? 1 : 0, new Date().toISOString());
+export async function upsertCompanyStats(s: Omit<StoredCompanyStats, "updatedAt">): Promise<void> {
+  await run(
+    `INSERT INTO company_stats (cik, runway_months, cash_flow_positive, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(cik) DO UPDATE SET runway_months = excluded.runway_months,
+       cash_flow_positive = excluded.cash_flow_positive, updated_at = excluded.updated_at`,
+    [s.cik, s.runwayMonths, s.cashFlowPositive ? 1 : 0, new Date().toISOString()],
+  );
 }
 
 // ---------- contacts ----------
@@ -586,57 +598,34 @@ function toContact(r: Row): Contact {
 
 export type ContactFields = Pick<Contact, "name" | "title" | "email" | "phone" | "linkedinUrl" | "notes">;
 
-export function listContacts(ticker: string): Contact[] {
-  return (db().prepare("SELECT * FROM contacts WHERE ticker = ? ORDER BY created_at").all(ticker) as Row[]).map(toContact);
+export async function listContacts(ticker: string): Promise<Contact[]> {
+  return (await all("SELECT * FROM contacts WHERE ticker = ? ORDER BY created_at", [ticker])).map(toContact);
 }
 
-export function getContact(id: string): Contact | null {
-  const r = db().prepare("SELECT * FROM contacts WHERE id = ?").get(id) as Row | undefined;
+export async function getContact(id: string): Promise<Contact | null> {
+  const r = await one("SELECT * FROM contacts WHERE id = ?", [id]);
   return r ? toContact(r) : null;
 }
 
-export function insertContact(ticker: string, f: ContactFields): Contact {
+export async function insertContact(ticker: string, f: ContactFields): Promise<Contact> {
   const id = newId();
   const now = new Date().toISOString();
-  db()
-    .prepare(
-      `INSERT INTO contacts (id, ticker, name, title, email, phone, linkedin_url, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(id, ticker, f.name, f.title, f.email, f.phone, f.linkedinUrl, f.notes, now, now);
-  return getContact(id)!;
+  await run(
+    `INSERT INTO contacts (id, ticker, name, title, email, phone, linkedin_url, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, ticker, f.name, f.title, f.email, f.phone, f.linkedinUrl, f.notes, now, now],
+  );
+  return (await getContact(id))!;
 }
 
-export function updateContact(id: string, f: ContactFields): Contact | null {
-  db()
-    .prepare("UPDATE contacts SET name = ?, title = ?, email = ?, phone = ?, linkedin_url = ?, notes = ?, updated_at = ? WHERE id = ?")
-    .run(f.name, f.title, f.email, f.phone, f.linkedinUrl, f.notes, new Date().toISOString(), id);
+export async function updateContact(id: string, f: ContactFields): Promise<Contact | null> {
+  await run(
+    "UPDATE contacts SET name = ?, title = ?, email = ?, phone = ?, linkedin_url = ?, notes = ?, updated_at = ? WHERE id = ?",
+    [f.name, f.title, f.email, f.phone, f.linkedinUrl, f.notes, new Date().toISOString(), id],
+  );
   return getContact(id);
 }
 
-export function deleteContact(id: string): boolean {
-  return Number(db().prepare("DELETE FROM contacts WHERE id = ?").run(id).changes) > 0;
-}
-
-// ---------- one-time import from the earlier JSON store ----------
-
-function importLegacyJson(conn: DatabaseSync): void {
-  if (!existsSync(LEGACY_JSON_PATH)) return;
-  const { n } = conn.prepare("SELECT COUNT(*) AS n FROM prospects").get() as { n: number };
-  const { m } = conn.prepare("SELECT COUNT(*) AS m FROM analyses").get() as { m: number };
-  if (n > 0 || m > 0) return; // never merge into a database that already has data
-
-  const legacy = JSON.parse(readFileSync(LEGACY_JSON_PATH, "utf8")) as {
-    prospects?: Prospect[];
-    analyses?: FilingAnalysis[];
-  };
-  g.__ecmDb = conn; // the helpers below use db()
-  transactionOn(conn, () => {
-    for (const p of legacy.prospects ?? []) insertProspect(p);
-    for (const a of legacy.analyses ?? []) insertAnalysis(a);
-  });
-  renameSync(LEGACY_JSON_PATH, `${LEGACY_JSON_PATH}.imported`);
-  console.log(
-    `[db] Imported ${legacy.prospects?.length ?? 0} prospects and ${legacy.analyses?.length ?? 0} analyses from data/db.json`,
-  );
+export async function deleteContact(id: string): Promise<boolean> {
+  return (await run("DELETE FROM contacts WHERE id = ?", [id])) > 0;
 }

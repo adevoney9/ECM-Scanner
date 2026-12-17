@@ -6,7 +6,6 @@ import {
   findProspect,
   insertAnalysis,
   newId,
-  transaction,
   updateProspect,
 } from "@/lib/server/db";
 import { handle } from "@/lib/server/http";
@@ -56,19 +55,17 @@ export function POST(req: Request) {
       usage,
     };
 
-    transaction(() => {
-      insertAnalysis(analysis);
-      // Log it on the prospect's timeline if this company is in the pipeline.
-      const prospect = findProspect(ticker, cik);
-      if (prospect) {
-        addActivity(prospect.id, {
-          at: analysis.createdAt,
-          kind: "analysis",
-          text: `Analyzed ${body.form} filed ${body.filingDate}: ATM fit ${result.atmFitScore}/10`,
-        });
-        updateProspect(prospect.id, { updatedAt: analysis.createdAt });
-      }
-    });
+    await insertAnalysis(analysis);
+    // Log it on the prospect's timeline if this company is in the pipeline.
+    const prospect = await findProspect(ticker, cik);
+    if (prospect) {
+      await addActivity(prospect.id, {
+        at: analysis.createdAt,
+        kind: "analysis",
+        text: `Analyzed ${body.form} filed ${body.filingDate}: ATM fit ${result.atmFitScore}/10`,
+      });
+      await updateProspect(prospect.id, { updatedAt: analysis.createdAt });
+    }
 
     return Response.json(analysis, { status: 201 });
   });

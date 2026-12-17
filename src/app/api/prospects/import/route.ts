@@ -34,13 +34,13 @@ export function POST(req: Request) {
         continue;
       }
       const ticker = r.ticker.toUpperCase();
-      if (findProspect(ticker, r.cik)) {
+      if (await findProspect(ticker, r.cik)) {
         existing.push(ticker);
         continue;
       }
       const snap = await snapshotFor(ticker);
       const now = new Date().toISOString();
-      insertProspect({
+      await insertProspect({
         id: newId(),
         ticker,
         name: snap?.name ?? r.name ?? ticker,

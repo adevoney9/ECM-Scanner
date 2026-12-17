@@ -6,7 +6,7 @@ import { buildReport } from "@/lib/server/report-builder";
 
 // GET /api/reports  → every saved report (newest first, without the report body)
 export function GET() {
-  return handle(async () => Response.json(listReports()));
+  return handle(async () => Response.json(await listReports()));
 }
 
 const Body = z.object({

@@ -8,7 +8,7 @@ import type { Prospect } from "@/lib/types";
 
 // GET /api/prospects  → every prospect in the pipeline
 export function GET() {
-  return handle(async () => Response.json(listProspects()));
+  return handle(async () => Response.json(await listProspects()));
 }
 
 const CreateBody = z.object({
@@ -32,7 +32,7 @@ export function POST(req: Request) {
     }
 
     const now = new Date().toISOString();
-    const prospect = insertProspect({
+    const prospect = await insertProspect({
       id: newId(),
       ticker,
       // Yahoo's name is properly cased ("Acme Corp."); SEC's is often all caps.

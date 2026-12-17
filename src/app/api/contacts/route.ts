@@ -11,7 +11,7 @@ export function GET(req: NextRequest) {
   return handle(async () => {
     const ticker = Ticker.safeParse(req.nextUrl.searchParams.get("ticker"));
     if (!ticker.success) throw new UserFacingError("Missing ticker.", 400);
-    return Response.json(listContacts(ticker.data));
+    return Response.json(await listContacts(ticker.data));
   });
 }
 
@@ -21,6 +21,6 @@ export function POST(req: Request) {
     const body = await req.json();
     const ticker = Ticker.parse(body?.ticker);
     const { name, title, email, phone, linkedinUrl, notes } = ContactBody.parse(body);
-    return Response.json(insertContact(ticker, { name, title, email, phone, linkedinUrl, notes }), { status: 201 });
+    return Response.json(await insertContact(ticker, { name, title, email, phone, linkedinUrl, notes }), { status: 201 });
   });
 }

@@ -20,7 +20,7 @@ const SHEETS: Record<AtmStatus, string> = {
 export function POST(req: Request) {
   return handle(async () => {
     const { ids } = Body.parse(await req.json());
-    const events = getFilingEventsByIds(ids);
+    const events = await getFilingEventsByIds(ids);
     if (events.length === 0) throw new UserFacingError("None of the selected notifications exist any more.", 404);
 
     // One row per company, even when several of its filings were selected.

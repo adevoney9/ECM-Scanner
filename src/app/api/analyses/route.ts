@@ -7,6 +7,6 @@ export function GET(req: NextRequest) {
   return handle(async () => {
     const cik = req.nextUrl.searchParams.get("cik");
     const limit = Math.min(Number(req.nextUrl.searchParams.get("limit") ?? 100) || 100, 500);
-    return Response.json(listAnalyses({ cik, limit }));
+    return Response.json(await listAnalyses({ cik, limit }));
   });
 }

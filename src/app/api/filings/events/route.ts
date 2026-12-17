@@ -9,13 +9,13 @@ export function GET(req: NextRequest) {
     const q = req.nextUrl.searchParams;
     const source = q.get("source");
     const family = q.get("form");
-    const events = listFilingEvents({
+    const events = await listFilingEvents({
       family: family && family in FORM_FAMILIES ? (family as FormFamily) : undefined,
       source: source === "prospect" || source === "discovery" ? source : undefined,
       unseenOnly: q.get("unseen") === "1",
       limit: Math.min(Number(q.get("limit") ?? 100) || 100, 500),
     });
-    return Response.json({ events, unseen: countUnseenFilingEvents() });
+    return Response.json({ events, unseen: await countUnseenFilingEvents() });
   });
 }
 
@@ -25,7 +25,7 @@ const SeenBody = z.object({ ids: z.array(z.string()).max(500).optional() });
 export function POST(req: Request) {
   return handle(async () => {
     const body = SeenBody.parse(await req.json().catch(() => ({})));
-    markFilingEventsSeen(body.ids);
-    return Response.json({ unseen: countUnseenFilingEvents() });
+    await markFilingEventsSeen(body.ids);
+    return Response.json({ unseen: await countUnseenFilingEvents() });
   });
 }

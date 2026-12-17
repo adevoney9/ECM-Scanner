@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { Activity } from "lucide-react";
 import { NavLinks } from "./nav-links";
+import { SignOut } from "./sign-out";
 
 export function Sidebar() {
   return (
@@ -24,6 +25,7 @@ export function Sidebar() {
         <div>SEC EDGAR · filings &amp; XBRL</div>
         <div>Yahoo Finance · market data</div>
         <div>Claude Haiku 5.5 · filing scans</div>
+        <SignOut />
       </div>
     </aside>
   );

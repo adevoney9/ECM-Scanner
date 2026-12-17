@@ -176,9 +176,9 @@ export async function buildReport(tickerInput: string, options: ReportOptions): 
       usage,
       data: { ...data, narrative, options },
     };
-    insertReport(report);
-    const prospect = findProspect(ticker, company.cik);
-    if (prospect) addActivity(prospect.id, { at: report.createdAt, kind: "update", text: "ATM report generated" });
+    await insertReport(report);
+    const prospect = await findProspect(ticker, company.cik);
+    if (prospect) await addActivity(prospect.id, { at: report.createdAt, kind: "update", text: "ATM report generated" });
     return report;
   } finally {
     inFlight.delete(ticker);

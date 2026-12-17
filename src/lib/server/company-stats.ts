@@ -30,7 +30,7 @@ export async function statsFor(items: { cik: string; ticker: string | null }[]):
   const ciks = [...byCik.keys()];
 
   // Runway: look up whatever is missing or stale, a few at a time.
-  const stored = getCompanyStatsRows(ciks);
+  const stored = await getCompanyStatsRows(ciks);
   const stale = ciks.filter((c) => {
     const row = stored.get(c);
     return !row || Date.now() - new Date(row.updatedAt).getTime() > RUNWAY_TTL_MS;
@@ -38,13 +38,13 @@ export async function statsFor(items: { cik: string; ticker: string | null }[]):
   for (const cik of stale.slice(0, RUNWAY_LOOKUPS_PER_CALL)) {
     const m = await getMetrics(cik).catch(() => null);
     const burn = m?.monthlyOperatingBurn;
-    upsertCompanyStats({
+    await upsertCompanyStats({
       cik,
       runwayMonths: m?.runwayMonths != null ? Math.round(m.runwayMonths * 10) / 10 : null,
       cashFlowPositive: burn === 0,
     });
   }
-  const fresh = getCompanyStatsRows(ciks);
+  const fresh = await getCompanyStatsRows(ciks);
 
   // Market data, in batches (Yahoo allows 50 symbols per call).
   const tickers = [...new Set([...byCik.values()].filter((t): t is string => !!t).map((t) => t.toUpperCase()))];

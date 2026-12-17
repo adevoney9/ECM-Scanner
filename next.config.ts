@@ -5,7 +5,7 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   // yahoo-finance2 is a server-only Node library; load it from node_modules at
   // runtime instead of bundling it.
-  serverExternalPackages: ["yahoo-finance2"],
+  serverExternalPackages: ["yahoo-finance2", "@libsql/client", "libsql"],
   turbopack: {
     rules: {
       "*.css": {
