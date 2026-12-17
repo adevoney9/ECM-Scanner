@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ReportOptionsSchema } from "@/lib/report-options";
-import { ReportNarrativeSchema } from "@/lib/report-schema";
+import { LetterNarrativeSchema, ReportNarrativeSchema } from "@/lib/report-schema";
 import { deleteReport, getReport, updateReportData } from "@/lib/server/db";
 import { handle, UserFacingError } from "@/lib/server/http";
 
@@ -20,7 +20,7 @@ export function DELETE(_req: Request, ctx: RouteContext<"/api/reports/[id]">) {
 }
 
 const PatchBody = z.object({
-  narrative: ReportNarrativeSchema.optional(),
+  narrative: z.union([LetterNarrativeSchema.extend({ format: z.literal("letter").optional() }), ReportNarrativeSchema]).optional(),
   // Only the keys sent are changed; the merged result is validated below.
   options: z.record(z.string(), z.unknown()).optional(),
 });

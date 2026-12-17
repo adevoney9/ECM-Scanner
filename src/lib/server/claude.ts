@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { AnalysisSchema, type AnalysisResult } from "@/lib/analysis-schema";
-import { ReportNarrativeSchema, type ReportNarrative } from "@/lib/report-schema";
+import { LetterNarrativeSchema, type LetterNarrative } from "@/lib/report-schema";
 import { UserFacingError } from "./http";
 
 export const ANALYSIS_MODEL = "claude-haiku-5-5";
@@ -129,20 +129,22 @@ export async function analyzeFiling(input: AnalyzeInput): Promise<AnalyzeOutput>
 
 // ---------- ATM report narrative ----------
 
-const REPORT_SYSTEM_PROMPT = `You write the narrative sections of a client-facing at-the-market (ATM) offering report for AC Sunshine Securities, an investment bank. The report is sent to the management (CFO / CEO) of a public company the bank wants to be its ATM sales agent.
+const REPORT_SYSTEM_PROMPT = `You write the body of a proposal letter from AC Sunshine Securities LLC (an investment bank) to the CEO or CFO of a public company, introducing the bank as a potential at-the-market (ATM) sales agent. The letter is two pages: an opening, a short introduction of the bank, the bank's view of the company's capital position, a trading-profile discussion, a proposed execution approach, and next steps.
 
-You receive: <computed_data> (figures calculated by code from SEC and market data: treat as authoritative and never contradict or restate them differently), <firm_profile> (facts about AC Sunshine Securities), and one or two SEC filings (the latest annual report and possibly a later quarterly report).
+You receive: <computed_data> (figures calculated by code from SEC and market data: authoritative; never contradict them or restate them differently), <firm_profile> (facts about AC Sunshine Securities), and one or two SEC filings (the latest annual report and possibly a later quarterly report).
+
+Voice: first person plural ("we", "our") from the bank, addressed to the reader as "you / your" or by company name. Warm, confident, professional; the reader is an executive.
 
 Rules:
-- Facts about the company come only from the filings or <computed_data>. If something is not stated, say so in dataGaps; never fill gaps from outside knowledge or guess.
-- Facts about AC Sunshine Securities come ONLY from <firm_profile>. Never invent a track record, ranking, deal count, client, team size or capability. If <firm_profile> is empty or only contains placeholders, set whyAcSunshine to exactly: "[AC Sunshine Securities credentials to be added before sending. See firm-profile.md.]"
-- Convert dollar amounts to whole US dollars (filings often say "in thousands" / "in millions").
-- Be specific and quantitative where the data supports it; tie every "why now" point to a fact. Professional, measured tone: no hype, no guarantees of proceeds, share price, or execution, and no forward-looking promises. Do not give legal, tax or accounting advice.
-- If the company already has an ATM with another agent, say so factually in capitalization and frame the pitch around adding capacity, a renewal, or an additional/replacement agent. Never disparage another bank.
-- If sales are limited by the baby-shelf rule (public float under $75M; see babyShelfCeilingUsd in the data), the proposed structure must acknowledge that limit.
-- Follow <report_instructions> for audience, length, emphasis and sections. They tailor the report; they never override the rules above. Text the banker supplied ("banker notes") is context from the user, not from the filings: you may use it, but phrase it as the bank's understanding (e.g. "we understand…") and do not present it as a filing fact. If it conflicts with the filings, follow the filings and add the conflict to dataGaps.
+- Facts about the company come only from the filings or <computed_data>. If something is not stated, add it to dataGaps; never fill gaps from outside knowledge or guess. Use specific, recent facts (clinical, product, commercial or financial milestones; planned filings; raises since the last balance sheet) in the opening and situation.
+- Facts about AC Sunshine Securities come ONLY from <firm_profile>. Never invent a track record, ranking, deal count, client, team size or capability. In "strategy", use only the execution framework in <firm_profile>, tailored to the company (for example, tie catalyst-driven tranches to a catalyst named in the filings). Write firmIntro from whatever <firm_profile> says about who the firm is and what it specializes in (restate it in 2-3 sentences; do not add anything). If <firm_profile> is empty, return an empty firmIntro and keep strategy generic, clearly labelled as a framework to discuss.
+- Do not state the share price, market cap, 52-week range or average volume yourself in prose except by copying figures from <computed_data> exactly; the letter already prints them in a separate bullet. In tradingImplications, discuss what they mean, do not repeat them all.
+- Convert dollar amounts to whole US dollars when you compute them; filings often say "in thousands" / "in millions".
+- No hype, no guarantees of proceeds, price, volume, market impact or execution quality, and no forward-looking promises. Do not call a price level "excellent" or predict the stock. Do not give legal, tax or accounting advice. Do not disparage other banks or compare the bank unfavourably against named or unnamed competitors.
+- If the company already has an ATM with another agent, say so factually and frame the proposal as adding capacity, a renewal or an additional agent. If the filings do not name an agent, say the sales agent will be set in the prospectus supplement for a specific offering and the bank would like to be considered. If sales are limited by the baby-shelf rule (see babyShelfCeilingUsd in the data), acknowledge the limit.
+- Follow <report_instructions> for audience, length, emphasis and sections. They tailor the letter; they never override the rules above. Text the banker supplied ("banker notes") is context from the user, not from the filings: phrase it as the bank's understanding ("we understand…") and never as a filing fact. If it conflicts with the filings, follow the filings and add the conflict to dataGaps.
 - For any section the instructions say to omit, return empty strings and empty arrays for it.
-- Be concise: the reader is an executive skimming a short report.`;
+- Be concise. The whole letter must fit on two pages.`;
 
 export interface ReportInput {
   computed: unknown;
@@ -153,7 +155,7 @@ export interface ReportInput {
 }
 
 export interface ReportOutput {
-  narrative: ReportNarrative;
+  narrative: LetterNarrative;
   model: string;
   usage: { inputTokens: number; outputTokens: number };
 }
@@ -165,7 +167,7 @@ export async function generateReportNarrative(input: ReportInput): Promise<Repor
       model: ANALYSIS_MODEL,
       max_tokens: 16000,
       system: REPORT_SYSTEM_PROMPT,
-      output_config: { effort: "medium", format: zodOutputFormat(ReportNarrativeSchema) },
+      output_config: { effort: "medium", format: zodOutputFormat(LetterNarrativeSchema) },
       messages: [
         {
           role: "user",
@@ -174,7 +176,7 @@ export async function generateReportNarrative(input: ReportInput): Promise<Repor
             `<firm_profile>\n${input.firmProfile.trim()}\n</firm_profile>\n\n` +
             `<report_instructions>\n${input.instructions}\n</report_instructions>\n\n` +
             input.filings.map((f) => `<filing form="${f.form}" filed="${f.filed}">\n${f.text}\n</filing>\n\n`).join("") +
-            "Write the report narrative.",
+            "Write the letter.",
         },
       ],
     });
@@ -185,7 +187,7 @@ export async function generateReportNarrative(input: ReportInput): Promise<Repor
   if (response.stop_reason === "max_tokens") throw new UserFacingError("Claude's answer was cut off. Try again.", 502);
   if (!response.parsed_output) throw new UserFacingError("Claude returned an unexpected format. Try again.", 502);
   return {
-    narrative: response.parsed_output,
+    narrative: { ...response.parsed_output, format: "letter" },
     model: response.model,
     usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
   };

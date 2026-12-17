@@ -149,6 +149,11 @@ export function getAssetSummary(symbol: string): Promise<AssetSummary> {
       marketCap: num(price.marketCap) ?? num(detail.marketCap),
       volume: num(price.regularMarketVolume) ?? num(detail.volume),
       avgVolume: num(detail.averageVolume),
+      address: [
+        str(profile.address1),
+        str(profile.address2),
+        [str(profile.city), [str(profile.state), str(profile.zip)].filter(Boolean).join(" ")].filter(Boolean).join(", "),
+      ].filter((x): x is string => !!x),
       fiftyTwoWeekLow: num(detail.fiftyTwoWeekLow),
       fiftyTwoWeekHigh: num(detail.fiftyTwoWeekHigh),
       trailingPE: num(detail.trailingPE),

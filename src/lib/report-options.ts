@@ -3,22 +3,22 @@ import { z } from "zod";
 /** Everything a banker can set for one report: what Claude writes, what it reads, and how the page looks. */
 
 export const SECTIONS = [
-  { key: "overview", label: "1. Company overview" },
-  { key: "financials", label: "2. Financial & capitalization history" },
-  { key: "market", label: "3. Market activity & capital needs" },
-  { key: "pitch", label: "4. ATM pitch" },
+  { key: "tradingProfile", label: "1. Current trading profile & liquidity analysis" },
+  { key: "strategy", label: "2. Proposed ATM execution strategy" },
 ] as const;
 
+/** Blocks on the optional supporting-data page after the letter. */
 export const BLOCKS = [
   { key: "keyStats", label: "Headline stat tiles (market cap, cash, burn, runway)" },
   { key: "financialTable", label: "Annual financials table" },
-  { key: "priorRaises", label: "Previous financings table" },
   { key: "offeringFilings", label: "Recent registration & prospectus filings" },
   { key: "babyShelfNote", label: "Baby-shelf note (when it applies)" },
   { key: "gaps", label: "“Check before sending” box (screen only)" },
 ] as const;
 
-const HIDE_KEYS = [...SECTIONS.map((s) => s.key), ...BLOCKS.map((b) => b.key)] as [string, ...string[]];
+// "overview" … "pitch" belong to the older report layout; they stay valid so saved reports keep loading.
+const LEGACY_KEYS = ["overview", "financials", "market", "pitch", "priorRaises"];
+const HIDE_KEYS = [...SECTIONS.map((s) => s.key), ...BLOCKS.map((b) => b.key), ...LEGACY_KEYS] as [string, ...string[]];
 
 export const EMPHASIS = [
   { key: "runway", label: "Cash runway & funding timeline", prompt: "the cash runway and funding timeline" },
@@ -55,7 +55,9 @@ export const ReportOptionsSchema = z.object({
   // Who it's for (shown on the report)
   recipientName: z.string().max(120).default(""),
   recipientTitle: z.string().max(120).default(""),
+  recipientAddress: z.string().max(400).default(""),
   fromName: z.string().max(160).default(""),
+  fromTitle: z.string().max(160).default(""),
   // How Claude writes it
   audience: z.enum(["cfo", "ceo", "board"]).default("cfo"),
   length: z.enum(["brief", "standard", "detailed"]).default("standard"),
@@ -69,6 +71,7 @@ export const ReportOptionsSchema = z.object({
   theme: z.enum(["navy", "slate", "forest"]).default("navy"),
   density: z.enum(["comfortable", "compact"]).default("comfortable"),
   hide: z.array(z.enum(HIDE_KEYS)).default([]),
+  showAppendix: z.boolean().default(false),
 });
 
 export type ReportOptions = z.infer<typeof ReportOptionsSchema>;

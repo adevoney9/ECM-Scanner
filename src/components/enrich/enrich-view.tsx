@@ -24,7 +24,7 @@ export function EnrichView() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [column, setColumn] = useState(0);
   const [kind, setKind] = useState<Kind>("ticker");
-  const [busy, setBusy] = useState<"preview" | "enrich" | null>(null);
+  const [busy, setBusy] = useState<"preview" | "enrich" | "import" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
 
@@ -70,6 +70,30 @@ export function EnrichView() {
       a.click();
       URL.revokeObjectURL(url);
       setResult(`Done: matched ${matched} of ${total} rows. The file has been downloaded; unmatched rows are marked in red.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function importToPipeline() {
+    if (!file) return;
+    setBusy("import");
+    setError(null);
+    setResult(null);
+    try {
+      const body = new FormData();
+      body.set("file", file);
+      body.set("column", String(column));
+      body.set("kind", kind);
+      const res = await fetch("/api/prospects/import", { method: "POST", body });
+      if (!res.ok) throw new Error(await errorOf(res));
+      const r = (await res.json()) as { added: string[]; existing: string[]; failed: { value: string; reason: string }[] };
+      const parts = [`Added ${r.added.length} to the pipeline (Sourced)`];
+      if (r.existing.length) parts.push(`${r.existing.length} already there`);
+      if (r.failed.length) parts.push(`${r.failed.length} not matched: ${r.failed.map((f) => `${f.value || "blank"} (${f.reason})`).join("; ")}`);
+      setResult(parts.join(" · "));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -152,6 +176,10 @@ export function EnrichView() {
           <button className="btn btn-primary" onClick={enrich} disabled={busy !== null || tooMany}>
             {busy === "enrich" ? <Spinner /> : <FileSpreadsheet className="size-4" />}
             {busy === "enrich" ? "Looking up companies…" : "Enrich and download"}
+          </button>
+          <button className="btn ml-2" onClick={importToPipeline} disabled={busy !== null || tooMany}>
+            {busy === "import" ? <Spinner /> : <Upload className="size-4" />}
+            {busy === "import" ? "Adding…" : "Add these companies to the pipeline"}
           </button>
           {busy === "enrich" && (
             <p className="mt-2 text-sm text-muted">

@@ -73,7 +73,7 @@ const SUFFIX = /\b(INCORPORATED|INC|CORPORATION|CORP|LIMITED|LTD|COMPANY|CO|PLC|
 const normalize = (s: string) =>
   s.toUpperCase().replace(/&/g, " AND ").replace(/[^A-Z0-9 ]/g, " ").replace(SUFFIX, " ").replace(/\s+/g, " ").trim();
 
-async function resolve(raw: string, kind: ColumnKind): Promise<Resolved | { miss: string }> {
+export async function resolve(raw: string, kind: ColumnKind): Promise<Resolved | { miss: string }> {
   const value = raw.trim();
   if (!value) return { miss: "Blank" };
 

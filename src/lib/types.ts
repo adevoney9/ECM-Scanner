@@ -1,6 +1,6 @@
 import type { AnalysisResult } from "./analysis-schema";
 import type { ReportOptions } from "./report-options";
-import type { ReportNarrative } from "./report-schema";
+import type { LetterNarrative, ReportNarrative } from "./report-schema";
 
 // ---------- Pipeline ----------
 
@@ -111,6 +111,7 @@ export interface AssetSummary {
   marketCap: number | null;
   volume: number | null;
   avgVolume: number | null;
+  address?: string[];
   fiftyTwoWeekLow: number | null;
   fiftyTwoWeekHigh: number | null;
   trailingPE: number | null;
@@ -297,7 +298,12 @@ export interface ReportData {
     dailyTurnoverPct: number | null;
     /** One-third of public float when float < $75M (Form S-3 General Instruction I.B.6); null otherwise. */
     babyShelfCeilingUsd: number | null;
+    fiftyTwoWeekLow?: number | null;
+    fiftyTwoWeekHigh?: number | null;
+    shortPercentOfFloat?: number | null;
   };
+  /** Best guess at the letter's addressee (Yahoo's officer list); the banker can override it in the report's options. */
+  recipient?: { name: string | null; title: string | null; addressLines: string[] };
   liquidity: {
     cash: number | null;
     cashAsOf: string | null;
@@ -308,7 +314,7 @@ export interface ReportData {
   history: HistoryRow[]; // newest first
   offeringFilings: { form: string; date: string; url: string }[];
   sources: { form: string; date: string; url: string; truncated: boolean }[];
-  narrative: ReportNarrative;
+  narrative: ReportNarrative | LetterNarrative;
   /** Absent on reports saved before options existed; the view falls back to defaults. */
   options?: ReportOptions;
 }

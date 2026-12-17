@@ -48,3 +48,33 @@ export const ReportNarrativeSchema = z.object({
 });
 
 export type ReportNarrative = z.infer<typeof ReportNarrativeSchema>;
+
+/**
+ * The written parts of an ATM proposal letter (the current report format). As above, figures that code can compute
+ * (price, market cap, volume, cash, runway) are filled in by the report builder, not by Claude.
+ */
+export const LetterNarrativeSchema = z.object({
+  subject: z.string().describe("Subject line, e.g. 'Strategic ATM Execution & Liquidity Optimization Plan — <Company Name>'."),
+  opening: z
+    .string()
+    .describe("2-3 sentences congratulating management on specific recent milestones taken from the filings, and noting what the next phase of funding must support."),
+  firmIntro: z
+    .string()
+    .describe("2-3 sentences introducing AC Sunshine Securities LLC using ONLY <firm_profile>. If it is empty, use the placeholder text from the system prompt."),
+  situation: z
+    .string()
+    .describe("3-5 sentences giving the bank's view of the company's capital position: recent raises, existing shelf/ATM and agent, runway, upcoming catalysts. Why capital efficiency matters now."),
+  strategyLeadIn: z.string().describe("1-2 sentences leading into the proposed execution approach, based on the company's trading profile."),
+  tradingImplications: z
+    .string()
+    .describe("2-4 sentences on what the trading profile (volume, float, turnover, short interest, recent price action) implies for ATM execution. Reference figures from <computed_data> exactly."),
+  strategy: z
+    .array(z.object({ title: z.string().describe("Short bold lead-in, 2-5 words."), text: z.string().describe("2-3 sentences tailored to this company.") }))
+    .describe("3 or 4 execution points drawn from the firm's framework in <firm_profile>, each tied to this company's catalysts or trading profile."),
+  nextSteps: z.string().describe("2-3 sentences: a concrete, low-pressure invitation, e.g. to review their capitalization runway and present an execution matrix."),
+  closing: z.string().describe("One sentence thanking them and looking forward to discussing."),
+  dataGaps: z.array(z.string()).describe("Items you could not confirm from the filings, so the banker can check before sending."),
+});
+
+export type LetterNarrative = z.infer<typeof LetterNarrativeSchema> & { format?: "letter" };
+export const isLetter = (n: unknown): n is LetterNarrative => !!n && typeof n === "object" && "opening" in n && "strategy" in n;

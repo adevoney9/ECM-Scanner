@@ -6,7 +6,7 @@ import { generateReportNarrative } from "./claude";
 import { addActivity, findProspect, insertReport, newId } from "./db";
 import { getCompany, getFilingText, getFinancialHistory, lookupTicker } from "./edgar";
 import { UserFacingError } from "./http";
-import { getQuotes } from "./yahoo";
+import { getAssetSummary, getQuotes } from "./yahoo";
 
 /** Characters of each filing sent to Claude (~4 chars per token). Beyond this the filing is cut off and flagged. */
 const MAX_ANNUAL_CHARS = 500_000;
@@ -24,9 +24,9 @@ function readFirmProfile(): string {
 }
 
 const LENGTH_RULES = {
-  brief: "Keep it short: 1-2 sentences per text field and at most 3 bullets per list. Omit marginal detail.",
-  standard: "Standard length: 2-4 sentences per text field and 3-5 bullets per list.",
-  detailed: "Be thorough: fuller paragraphs (up to ~6 sentences) and up to 7 bullets per list, with supporting numbers.",
+  brief: "Keep it short: about one page. 1-2 sentences per paragraph and 3 strategy points of 1-2 sentences each.",
+  standard: "Standard length: two pages. 2-4 sentences per paragraph and 3-4 strategy points of 2-3 sentences each.",
+  detailed: "Fuller letter, up to about two and a half pages: paragraphs up to ~5 sentences, 4 strategy points with supporting numbers.",
 } as const;
 const AUDIENCE = {
   cfo: "the CFO: focus on liquidity, capital structure, financing mechanics and cost of capital.",
@@ -41,15 +41,14 @@ function instructionsFor(o: ReportOptions): string {
     `Audience: ${AUDIENCE[o.audience]}`,
     LENGTH_RULES[o.length],
     o.emphasis.length
-      ? `In the ATM pitch, lead with and give most weight to: ${o.emphasis
+      ? `In the situation and strategy parts, lead with and give most weight to: ${o.emphasis
           .map((k) => EMPHASIS.find((e) => e.key === k)?.prompt)
           .filter(Boolean)
           .join("; ")}.`
       : "",
-    omitted.length ? `Omit these sections entirely (return empty values): ${omitted.join("; ")}.` : "",
-    o.hide.includes("priorRaises") ? "Return an empty priorRaises list." : "",
+    omitted.length ? `Omit these parts entirely (return empty values): ${omitted.join("; ")}.` : "",
     o.focusNotes.trim() ? `Banker notes, angle for this company: ${o.focusNotes.trim()}` : "",
-    o.mustInclude.trim() ? `Banker notes, make sure the report covers: ${o.mustInclude.trim()}` : "",
+    o.mustInclude.trim() ? `Banker notes, make sure the letter covers: ${o.mustInclude.trim()}` : "",
     o.avoid.trim() ? `Do not mention or lean on: ${o.avoid.trim()}` : "",
   ];
   return lines.filter(Boolean).join("\n");
@@ -65,10 +64,11 @@ export async function buildReport(tickerInput: string, options: ReportOptions): 
     const match = await lookupTicker(ticker);
     if (!match) throw new UserFacingError(`"${ticker}" is not in the SEC ticker list, so there are no filings to report on.`, 404);
 
-    const [company, history, quotes] = await Promise.all([
+    const [company, history, quotes, summary] = await Promise.all([
       getCompany(match.cik),
       getFinancialHistory(match.cik),
       getQuotes([ticker]).catch(() => []),
+      getAssetSummary(ticker).catch(() => null),
     ]);
     const quote = quotes[0];
     const m = company.metrics;
@@ -130,6 +130,17 @@ export async function buildReport(tickerInput: string, options: ReportOptions): 
         avgDailyDollarVolume: avgVolume != null && price != null ? toUsd(avgVolume * price) : null,
         dailyTurnoverPct: avgVolume != null && shares ? (avgVolume / shares) * 100 : null,
         babyShelfCeilingUsd: publicFloat != null && publicFloat < 75_000_000 ? toUsd(publicFloat / 3) : null,
+        fiftyTwoWeekLow: summary?.fiftyTwoWeekLow ?? null,
+        fiftyTwoWeekHigh: summary?.fiftyTwoWeekHigh ?? null,
+        shortPercentOfFloat: summary?.shortPercentOfFloat != null ? Math.round(summary.shortPercentOfFloat * 1000) / 10 : null,
+      },
+      recipient: {
+        ...(() => {
+          const ceo = summary?.officers.find((o) => /chief executive|\bceo\b/i.test(o.title ?? ""));
+          // Yahoo lists credentials ("Victor Perlroth M.D."); a letter addresses "Dr. Perlroth" instead.
+          return { name: ceo?.name ?? null, title: ceo ? "Chief Executive Officer" : null };
+        })(),
+        addressLines: summary?.address ?? [],
       },
       liquidity: {
         cash: toUsd(m?.cash?.value),
@@ -146,13 +157,15 @@ export async function buildReport(tickerInput: string, options: ReportOptions): 
       sources: docs.map((d) => ({ form: d.form, date: d.date, url: d.url, truncated: d.truncated })),
     };
 
+    const firmProfile = readFirmProfile();
     const { narrative, model, usage } = await generateReportNarrative({
       computed: { ...data, sources: undefined, offeringFilings: undefined },
-      firmProfile: readFirmProfile(),
+      firmProfile,
       instructions: instructionsFor(options),
       filings: docs.map((d) => ({ form: d.form, filed: d.date, text: d.text })),
     });
 
+    if (!firmProfile.trim()) narrative.firmIntro = "[AC Sunshine Securities introduction to be added before sending. See firm-profile.md.]";
     const report: Report = {
       id: newId(),
       ticker,
