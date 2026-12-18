@@ -1,8 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus, RefreshCw, Search } from "lucide-react";
-import { fmtMoneyCompact } from "@/lib/format";
 import { PRIORITIES, stageById } from "@/lib/stages";
 import type { Priority, Prospect, StageId } from "@/lib/types";
 import { fetchJson, useFetch } from "@/lib/use-fetch";
@@ -19,6 +18,28 @@ export function PipelineView() {
   const [refreshing, setRefreshing] = useState(false);
   const [actionError, setActionError] = useState<Error | null>(null);
 
+  // Shelf sizes are read from EDGAR a few companies at a time; reload the board when new ones arrive.
+  useEffect(() => {
+    if (!data || !data.some((p) => p.cik && p.shelf == null)) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        let pending = 1;
+        while (pending > 0 && !cancelled) {
+          pending = (await fetchJson<{ pending: number }>("/api/prospects/shelf", { method: "POST" })).pending;
+          if (!cancelled) reload();
+        }
+      } catch {
+        /* the board still works without shelf sizes */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Run once per set of prospects, not after every reload.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.length]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (data ?? []).filter(
@@ -32,9 +53,6 @@ export function PipelineView() {
   }, [data, query, priority]);
 
   const activeCount = (data ?? []).filter((p) => stageById(p.stage).kind !== "terminal").length;
-  const activeValue = (data ?? [])
-    .filter((p) => stageById(p.stage).kind !== "terminal")
-    .reduce((s, p) => s + (p.targetRaiseUsd ?? 0), 0);
 
   async function move(id: string, stage: StageId) {
     const current = data?.find((p) => p.id === id);
@@ -74,7 +92,7 @@ export function PipelineView() {
         title="Pipeline"
         subtitle={
           data
-            ? `${activeCount} active prospects · ${fmtMoneyCompact(activeValue)} target raise · drag cards between stages`
+            ? `${activeCount} active prospects · drag cards between stages`
             : "Manage prospects through the ATM capital-raising flow"
         }
         actions={

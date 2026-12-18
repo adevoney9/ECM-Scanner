@@ -35,7 +35,6 @@ export function KanbanBoard({
             (a, b) =>
               PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || b.updatedAt.localeCompare(a.updatedAt),
           );
-        const total = items.reduce((s, p) => s + (p.targetRaiseUsd ?? 0), 0);
         const isOver = overStage === stage.id && dragId !== null;
 
         return (
@@ -74,7 +73,7 @@ export function KanbanBoard({
                 </span>
               </div>
               <div className="mt-1 truncate text-xs text-faint">
-                {total > 0 ? `${fmtMoneyCompact(total)} target` : stage.description}
+                {stage.description}
               </div>
             </header>
 
@@ -221,8 +220,8 @@ function ProspectCard({
           <div className="font-semibold">{fmtMoneyCompact(s?.marketCap)}</div>
         </div>
         <div>
-          <div className="text-faint">Target</div>
-          <div className="font-semibold">{fmtMoneyCompact(p.targetRaiseUsd)}</div>
+          <div className="text-faint">Shelf</div>
+          <ShelfValue shelf={p.shelf} />
         </div>
       </div>
 
@@ -279,5 +278,26 @@ function ProspectCard({
         </div>
       </div>
     </article>
+  );
+}
+
+/** Dollar size of the company's latest shelf registration, linked to the filing. */
+function ShelfValue({ shelf }: { shelf?: Prospect["shelf"] }) {
+  if (shelf === undefined || shelf === null) return <div className="font-semibold text-faint" title="Looking up the shelf…">…</div>;
+  const text = shelf.kind === "fixed" ? fmtMoneyCompact(shelf.amountUsd) : shelf.kind === "unlimited" ? "Unlimited" : shelf.kind === "resale" ? "Resale only" : "—";
+  const hint =
+    shelf.kind === "unlimited"
+      ? `${shelf.form} filed ${shelf.filingDate}: an automatic shelf has no fixed dollar limit`
+      : shelf.kind === "resale"
+        ? `${shelf.form} filed ${shelf.filingDate}: a resale registration for selling stockholders, not a company raise`
+        : shelf.kind === "fixed"
+          ? `${shelf.form} filed ${shelf.filingDate}`
+        : "No shelf amount found in the latest S-3 / F-3";
+  return shelf.url ? (
+    <a href={shelf.url} target="_blank" rel="noreferrer" className="font-semibold hover:text-info" title={hint} draggable={false}>
+      {text}
+    </a>
+  ) : (
+    <div className="font-semibold" title={hint}>{text}</div>
   );
 }

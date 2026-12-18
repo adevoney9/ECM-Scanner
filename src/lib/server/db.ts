@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { Client, InValue } from "@libsql/client";
 import type { AnalysisResult } from "@/lib/analysis-schema";
-import type { ActivityEntry, Contact, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
+import type { ProspectShelf, ActivityEntry, Contact, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
 import { UserFacingError } from "./http";
 
 /**
@@ -122,6 +122,18 @@ const MIGRATIONS: string[] = [
     updated_at   TEXT NOT NULL
   );
   CREATE INDEX contacts_ticker ON contacts(ticker);
+  `,
+  `
+  CREATE TABLE shelf_info (
+    cik         TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL,          -- fixed | unlimited | unknown
+    amount_usd  REAL,
+    form        TEXT,
+    filing_date TEXT,
+    accession   TEXT,
+    url         TEXT,
+    updated_at  TEXT NOT NULL
+  );
   `,
 ];
 
@@ -257,20 +269,55 @@ async function activityFor(prospectId: string): Promise<ActivityEntry[]> {
 
 // ---------- prospects ----------
 
+const toShelf = (r: Row): ProspectShelf => ({
+  kind: r.kind as ProspectShelf["kind"],
+  amountUsd: (r.amount_usd as number | null) ?? null,
+  form: String(r.form ?? ""),
+  filingDate: String(r.filing_date ?? ""),
+  accession: String(r.accession ?? ""),
+  url: String(r.url ?? ""),
+  updatedAt: String(r.updated_at),
+});
+
+export async function getShelfRows(ciks: string[]): Promise<Map<string, ProspectShelf>> {
+  const out = new Map<string, ProspectShelf>();
+  if (ciks.length === 0) return out;
+  for (const r of await all(`SELECT * FROM shelf_info WHERE cik IN (${ciks.map(() => "?").join(",")})`, ciks)) out.set(String(r.cik), toShelf(r));
+  return out;
+}
+
+/** Saves a shelf lookup; null (nothing found) is remembered as "unknown" so it isn't retried on every page load. */
+export async function upsertShelf(cik: string, s: Omit<ProspectShelf, "updatedAt"> | null): Promise<void> {
+  await run(
+    `INSERT INTO shelf_info (cik, kind, amount_usd, form, filing_date, accession, url, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(cik) DO UPDATE SET kind = excluded.kind, amount_usd = excluded.amount_usd, form = excluded.form,
+       filing_date = excluded.filing_date, accession = excluded.accession, url = excluded.url, updated_at = excluded.updated_at`,
+    [cik, s?.kind ?? "unknown", s?.amountUsd ?? null, s?.form ?? null, s?.filingDate ?? null, s?.accession ?? null, s?.url ?? null, new Date().toISOString()],
+  );
+}
+
+async function withShelf(p: Prospect): Promise<Prospect> {
+  return { ...p, shelf: p.cik ? ((await getShelfRows([p.cik])).get(p.cik) ?? null) : null };
+}
+
 export async function listProspects(): Promise<Prospect[]> {
   const rows = await all("SELECT * FROM prospects ORDER BY created_at");
+  const shelves = await getShelfRows(rows.map((r) => r.cik).filter((c): c is string => typeof c === "string"));
   const byProspect = new Map<string, ActivityEntry[]>();
   for (const a of await all(`SELECT * FROM activity ${ACTIVITY_ORDER}`)) {
     const list = byProspect.get(String(a.prospect_id)) ?? [];
     list.push(toActivity(a));
     byProspect.set(String(a.prospect_id), list);
   }
-  return rows.map((r) => toProspect(r, byProspect.get(String(r.id)) ?? []));
+  return rows.map((r) => ({
+    ...toProspect(r, byProspect.get(String(r.id)) ?? []),
+    shelf: typeof r.cik === "string" ? (shelves.get(r.cik) ?? null) : null,
+  }));
 }
 
 export async function getProspect(id: string): Promise<Prospect | null> {
   const row = await one("SELECT * FROM prospects WHERE id = ?", [id]);
-  return row ? toProspect(row, await activityFor(id)) : null;
+  return row ? withShelf(toProspect(row, await activityFor(id))) : null;
 }
 
 export async function findProspect(ticker: string, cik: string | null): Promise<Prospect | null> {

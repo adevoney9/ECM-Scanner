@@ -34,6 +34,17 @@ export interface MarketSnapshot {
   updatedAt: string;
 }
 
+/** The company's latest shelf registration (S-3 / F-3): "fixed" has an amount, "unlimited" is an automatic (ASR) shelf. */
+export interface ProspectShelf {
+  kind: "fixed" | "unlimited" | "resale" | "unknown";
+  amountUsd: number | null;
+  form: string;
+  filingDate: string;
+  accession: string;
+  url: string;
+  updatedAt: string;
+}
+
 export interface Prospect {
   id: string;
   ticker: string;
@@ -49,6 +60,8 @@ export interface Prospect {
   updatedAt: string;
   stageChangedAt: string;
   activity: ActivityEntry[];
+  /** Filled in from the shelf_info cache; null until looked up. */
+  shelf?: ProspectShelf | null;
 }
 
 // ---------- Market data (Yahoo Finance) ----------

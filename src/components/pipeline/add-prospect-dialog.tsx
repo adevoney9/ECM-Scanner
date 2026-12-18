@@ -38,7 +38,6 @@ function DialogBody({
   const [showSuggest, setShowSuggest] = useState(false);
   const [stage, setStage] = useState<StageId>("sourced");
   const [priority, setPriority] = useState<Priority>("medium");
-  const [target, setTarget] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -61,14 +60,12 @@ function DialogBody({
     setSaving(true);
     setError(null);
     try {
-      const targetM = Number(target);
       const p = await fetchJson<Prospect>("/api/prospects", {
         method: "POST",
         body: JSON.stringify({
           ticker: ticker.trim(),
           stage,
           priority,
-          targetRaiseUsd: target && targetM > 0 ? targetM * 1_000_000 : null,
           notes,
         }),
       });
@@ -169,17 +166,6 @@ function DialogBody({
               </select>
             </label>
           </div>
-
-          <label className="block">
-            <span className="eyebrow">Target raise ($ millions, optional)</span>
-            <input
-              className="input mt-1.5"
-              inputMode="decimal"
-              placeholder="e.g. 50"
-              value={target}
-              onChange={(e) => setTarget(e.target.value.replace(/[^\d.]/g, ""))}
-            />
-          </label>
 
           <label className="block">
             <span className="eyebrow">Notes</span>

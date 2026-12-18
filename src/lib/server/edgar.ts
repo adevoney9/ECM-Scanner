@@ -502,7 +502,10 @@ export async function getCompany(tickerOrCik: string): Promise<EdgarCompany> {
 export async function getMainDocumentName(cik: string, accession: string): Promise<string | null> {
   const dir = `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${accession.replace(/-/g, "")}`;
   const listing = await secJson<{ directory?: { item?: { name: string; size?: string }[] } }>(`${dir}/index.json`);
-  const docs = (listing.directory?.item ?? []).filter((i) => /\.(htm|html|txt)$/i.test(i.name) && !/-index/i.test(i.name));
+  const all = (listing.directory?.item ?? []).filter((i) => /\.(htm|html|txt)$/i.test(i.name) && !/-index/i.test(i.name));
+  // Exhibits are often named "ex4-2", "exhibit43", "ex-filingfees"; skip them unless nothing else is left.
+  const docs = all.filter((i) => !/(^|[^a-z])ex[-_]?\d|exhibit|filingfee/i.test(i.name));
+  if (docs.length === 0) docs.push(...all);
   // The main document is the largest HTML file (exhibits are usually smaller or numbered later).
   docs.sort((a, b) => Number(b.size ?? 0) - Number(a.size ?? 0));
   return docs[0]?.name ?? null;
