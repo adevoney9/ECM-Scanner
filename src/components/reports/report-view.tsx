@@ -107,9 +107,36 @@ function LetterView({ id, report }: { id: string; report: Report }) {
         }.`
       : "";
   const floatBit = [
-    m.publicFloat != null ? `public float of ${money(m.publicFloat)}` : null,
+    m.publicFloat != null ? `public float of ${money(m.publicFloat)}${m.floatShares ? ` (${num(m.floatShares)} shares)` : ""}` : null,
     m.shortPercentOfFloat != null ? `short interest of ${fmtNumber(m.shortPercentOfFloat, 1)}% of float` : null,
   ].filter(Boolean);
+
+  // Text the page builds in code can be overridden by hand: the edit is saved under `custom[key]`.
+  const ov = (k: string, def: string) => n.custom?.[k] ?? def;
+  const setOv = (k: string, v: string) => edit((x) => void (x.custom = { ...x.custom, [k]: v }));
+  /** Shows the text (with **bold** markers); in edit mode a box. `long` = multi-line box. */
+  const ed = (k: string, def: string, long = false): ReactNode =>
+    editing ? (
+      long ? (
+        <Txt edit value={ov(k, def)} onChange={(v) => setOv(k, v)} />
+      ) : (
+        <input className="w-full rounded border border-sky-300 bg-sky-50 px-1 py-0.5 text-inherit" value={ov(k, def)} onChange={(e) => setOv(k, e.target.value)} />
+      )
+    ) : (
+      <Rich text={ov(k, def)} />
+    );
+  const hasText = (k: string, def: string) => editing || !!(n.custom?.[k] ?? def);
+
+  const valuationDefault = priceBits.length > 0 ? `${priceBits.join(", ")}. ${volumeBit}`.trim() : "";
+  const floatDefault = floatBit.length > 0 ? `${floatBit.join("; ")}.` : "";
+  const babyShelfDefault =
+    m.babyShelfCeilingUsd != null
+      ? `**Baby-shelf note:** public float is under $75 million, so Form S-3 General Instruction I.B.6 would limit sales to roughly **${money(m.babyShelfCeilingUsd)}** in any 12 months (one-third of public float; estimate based on ${m.floatShares != null ? "Yahoo Finance float" : "public float"}).`
+      : "";
+  const sourcesDefault = `Sources: ${d.sources.map((s) => `${s.form} filed ${fmtDate(s.date)}${s.truncated ? " (partial)" : ""}`).join("; ")}; Yahoo Finance market data as of ${fmtDate(d.asOf)}.`;
+  const disclaimerDefault =
+    "This letter is provided by AC Sunshine Securities for discussion purposes only. It is not an offer to sell or a solicitation of an offer to buy any security, and it is not a commitment to underwrite or place any securities. It is based on public information believed to be reliable but not independently verified. Any offering would be made only by means of a prospectus supplement and accompanying prospectus. DRAFT: subject to compliance review before distribution.";
+  const boxCls = "w-full rounded border border-sky-300 bg-sky-50 px-1 py-0.5 text-inherit";
 
   return (
     <div className="p-4 lg:p-8 print:p-0">
@@ -142,7 +169,7 @@ function LetterView({ id, report }: { id: string; report: Report }) {
             </div>
           </div>
         )}
-        {editing && <p className="text-xs text-muted">Edit any text below directly, then click Save changes. Edits cost nothing.</p>}
+        {editing && <p className="text-xs text-muted">Every piece of text on the letter is editable, including the date, recipient, headings, labels, price and float lines, signature and disclaimer. Wrap words in **double asterisks** to bold them. Click Save changes when done. Edits cost nothing.</p>}
       </div>
 
       {/* The "paper": always light so it prints the same regardless of app theme. Letterhead logo repeats on every printed page. */}
@@ -170,21 +197,30 @@ function LetterView({ id, report }: { id: string; report: Report }) {
                 </div>
                 <div className="mb-4 h-0.5" style={{ background: GOLD }} />
 
-                <p className="mb-4">{longDate(d.asOf)}</p>
+                <div className="mb-4">{editing ? <input className={boxCls} value={ov("date", longDate(d.asOf))} onChange={(e) => setOv("date", e.target.value)} /> : ov("date", longDate(d.asOf))}</div>
 
-                <div className="mb-4">
-                  {recipientName && <div>{stripCredentials(recipientName)}</div>}
-                  {recipientTitle && <div>{recipientTitle}</div>}
-                  <div>{d.company.name}</div>
-                  {addressLines.map((l, i) => <div key={i}>{l}</div>)}
-                </div>
+                {editing ? (
+                  <div className="mb-4 space-y-1">
+                    <input className={boxCls} placeholder="Recipient name" value={recipientName} onChange={(e) => setOpt("recipientName", e.target.value)} />
+                    <input className={boxCls} placeholder="Recipient title" value={recipientTitle} onChange={(e) => setOpt("recipientTitle", e.target.value)} />
+                    <input className={boxCls} value={ov("company", d.company.name)} onChange={(e) => setOv("company", e.target.value)} />
+                    <textarea className={boxCls} rows={3} placeholder="Address (one line per row)" value={addressLines.join("\n")} onChange={(e) => setOpt("recipientAddress", e.target.value)} />
+                  </div>
+                ) : (
+                  <div className="mb-4">
+                    {recipientName && <div>{stripCredentials(recipientName)}</div>}
+                    {recipientTitle && <div>{recipientTitle}</div>}
+                    <div>{ov("company", d.company.name)}</div>
+                    {addressLines.map((l, i) => <div key={i}>{l}</div>)}
+                  </div>
+                )}
 
                 <div className="mb-4">
                   <b>Subject: </b>
                   {editing ? <input className="w-full rounded border border-sky-300 bg-sky-50 p-1" value={n.subject} onChange={(e) => edit((x) => void (x.subject = e.target.value))} /> : n.subject}
                 </div>
 
-                <p className="mb-3">Dear {recipientName ? salutation(recipientName) : "Sir or Madam"},</p>
+                <div className="mb-3">{ed("salutation", `Dear ${recipientName ? salutation(recipientName) : "Sir or Madam"},`)}</div>
                 <P edit={editing} value={n.opening} onChange={(v) => edit((x) => void (x.opening = v))} />
                 <P edit={editing} value={n.firmIntro} onChange={(v) => edit((x) => void (x.firmIntro = v))} bold={["AC Sunshine Securities LLC"]} />
                 <P edit={editing} value={n.situation} onChange={(v) => edit((x) => void (x.situation = v))} />
@@ -192,18 +228,20 @@ function LetterView({ id, report }: { id: string; report: Report }) {
 
                 {show("tradingProfile") && (
                   <>
-                    <Heading n={++sectionNo}>Current Trading Profile &amp; Liquidity Analysis</Heading>
+                    <Heading n={++sectionNo}>{ed("h1", "Current Trading Profile & Liquidity Analysis")}</Heading>
                     <ul className="mb-3 list-disc space-y-1.5 pl-9">
-                      {priceBits.length > 0 && (
+                      {hasText("valText", valuationDefault) && (
                         <li>
-                          <b>Share Price &amp; Valuation:</b> <Rich text={`${priceBits.join(", ")}. ${volumeBit}`.trim()} />
+                          <b>{ed("valLabel", "Share Price & Valuation:")}</b> {ed("valText", valuationDefault, true)}
                         </li>
                       )}
-                      {floatBit.length > 0 && (
-                        <li><b>Float &amp; Positioning:</b> {floatBit.join("; ")}.</li>
+                      {hasText("floatText", floatDefault) && (
+                        <li>
+                          <b>{ed("floatLabel", "Float & Positioning:")}</b> {ed("floatText", floatDefault, true)}
+                        </li>
                       )}
                       <li>
-                        <b>Implications for ATM Execution:</b>{" "}
+                        <b>{ed("implLabel", "Implications for ATM Execution:")}</b>{" "}
                         {editing ? (
                           <Txt edit value={n.tradingImplications} onChange={(v) => edit((x) => void (x.tradingImplications = v))} />
                         ) : (
@@ -211,7 +249,7 @@ function LetterView({ id, report }: { id: string; report: Report }) {
                         )}
                       </li>
                       <li>
-                        <b>Execution Approach:</b>{" "}
+                        <b>{ed("approachLabel", "Execution Approach:")}</b>{" "}
                         {editing ? (
                           <Txt edit value={n.tradingApproach ?? FIRM.tradingApproach} onChange={(v) => edit((x) => void (x.tradingApproach = v))} />
                         ) : (
@@ -219,17 +257,17 @@ function LetterView({ id, report }: { id: string; report: Report }) {
                         )}
                       </li>
                     </ul>
-                    {show("babyShelfNote") && m.babyShelfCeilingUsd != null && (
-                      <p className="mb-3 rounded border-l-4 bg-slate-50 p-2 text-[13px]" style={{ borderColor: GOLD }}>
-                        <b>Baby-shelf note:</b> public float is under $75 million, so Form S-3 General Instruction I.B.6 would limit sales to roughly <b>{money(m.babyShelfCeilingUsd)}</b> in any 12 months (one-third of public float; estimate from the 10-K cover page).
-                      </p>
+                    {show("babyShelfNote") && hasText("babyShelf", babyShelfDefault) && (
+                      <div className="mb-3 rounded border-l-4 bg-slate-50 p-2 text-[13px]" style={{ borderColor: GOLD }}>
+                        {ed("babyShelf", babyShelfDefault, true)}
+                      </div>
                     )}
                   </>
                 )}
 
                 {show("strategy") && n.strategy.length > 0 && (
                   <>
-                    <Heading n={++sectionNo}>Proposed AC Sunshine ATM Execution Strategy</Heading>
+                    <Heading n={++sectionNo}>{ed("h2", "Proposed AC Sunshine ATM Execution Strategy")}</Heading>
                     <ul className="mb-3 list-disc space-y-1.5 pl-9">
                       {n.strategy.map((s, i) => (
                         <li key={i}>
@@ -250,15 +288,24 @@ function LetterView({ id, report }: { id: string; report: Report }) {
                   </>
                 )}
 
-                <h3 className="mt-4 mb-1 font-bold">Next Steps</h3>
+                <h3 className="mt-4 mb-1 font-bold">{ed("h3", "Next Steps")}</h3>
                 <P edit={editing} value={n.nextSteps} onChange={(v) => edit((x) => void (x.nextSteps = v))} />
                 <P edit={editing} value={n.closing} onChange={(v) => edit((x) => void (x.closing = v))} />
 
                 <div className="mt-4 break-inside-avoid">
-                  <p>Sincerely,</p>
+                  <div>{ed("sincerely", "Sincerely,")}</div>
                   <div className="h-14" />
-                  <p className="font-bold">{opts.fromName || FIRM.signatory}</p>
-                  <p>{opts.fromTitle || FIRM.signatoryTitle}</p>
+                  {editing ? (
+                    <div className="space-y-1">
+                      <input className={`${boxCls} font-bold`} value={opts.fromName || FIRM.signatory} onChange={(e) => setOpt("fromName", e.target.value)} />
+                      <input className={boxCls} value={opts.fromTitle || FIRM.signatoryTitle} onChange={(e) => setOpt("fromTitle", e.target.value)} />
+                    </div>
+                  ) : (
+                    <>
+                      <p className="font-bold">{opts.fromName || FIRM.signatory}</p>
+                      <p>{opts.fromTitle || FIRM.signatoryTitle}</p>
+                    </>
+                  )}
                 </div>
 
                 {show("gaps") && n.dataGaps.length > 0 && (
@@ -271,14 +318,16 @@ function LetterView({ id, report }: { id: string; report: Report }) {
                 {opts.showAppendix && <Appendix d={d} opts={opts} show={show} />}
 
                 <footer className="mt-8 border-t pt-3 text-[10.5px] leading-snug text-slate-500">
-                  <p>
-                    Sources: {d.sources.map((s, i) => (
-                      <span key={s.url}>{i > 0 && "; "}<a href={s.url} className="underline">{s.form} filed {fmtDate(s.date)}</a>{s.truncated ? " (partial)" : ""}</span>
-                    ))}; Yahoo Finance market data as of {fmtDate(d.asOf)}.
-                  </p>
-                  <p className="mt-1">
-                    This letter is provided by AC Sunshine Securities for discussion purposes only. It is not an offer to sell or a solicitation of an offer to buy any security, and it is not a commitment to underwrite or place any securities. It is based on public information believed to be reliable but not independently verified. Any offering would be made only by means of a prospectus supplement and accompanying prospectus. DRAFT: subject to compliance review before distribution.
-                  </p>
+                  {editing || n.custom?.sources != null ? (
+                    <div>{ed("sources", sourcesDefault, true)}</div>
+                  ) : (
+                    <p>
+                      Sources: {d.sources.map((s, i) => (
+                        <span key={s.url}>{i > 0 && "; "}<a href={s.url} className="underline">{s.form} filed {fmtDate(s.date)}</a>{s.truncated ? " (partial)" : ""}</span>
+                      ))}; Yahoo Finance market data as of {fmtDate(d.asOf)}.
+                    </p>
+                  )}
+                  <div className="mt-1">{ed("disclaimer", disclaimerDefault, true)}</div>
                 </footer>
               </td>
             </tr>
@@ -301,7 +350,7 @@ function Appendix({ d, opts, show }: { d: Report["data"]; opts: ReportOptions; s
             ["Quarterly cash burn", d.liquidity.cashFlowPositive ? "Cash-flow positive" : money(d.liquidity.quarterlyBurn)],
             ["Est. runway", d.liquidity.cashFlowPositive ? DASH : d.liquidity.runwayMonths != null ? `${fmtNumber(d.liquidity.runwayMonths, 1)} months` : DASH, "cash ÷ operating burn"],
             ["Shares outstanding", num(d.market.sharesOutstanding)],
-            ["Public float", money(d.market.publicFloat)],
+            ["Public float", money(d.market.publicFloat), d.market.floatShares != null ? "Yahoo float × price" : d.market.publicFloatAsOf ? `per 10-K, ${fmtDate(d.market.publicFloatAsOf)}` : undefined],
             ["Avg daily volume", num(d.market.avgDailyVolume), "shares, 3-month"],
             ["Avg daily value traded", money(d.market.avgDailyDollarVolume), "volume × price"],
           ]}
@@ -355,7 +404,7 @@ function Appendix({ d, opts, show }: { d: Report["data"]; opts: ReportOptions; s
 }
 
 function Heading({ n, children }: { n: number; children: ReactNode }) {
-  return <h3 className="mt-4 mb-1.5 font-bold">{n}. {children}</h3>;
+  return <h3 className="mt-4 mb-1.5 flex gap-1 font-bold"><span>{n}.</span><span className="flex-1">{children}</span></h3>;
 }
 
 /** Renders **bold** markers in code-built sentences. */

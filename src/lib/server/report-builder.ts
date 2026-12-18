@@ -114,7 +114,9 @@ export async function buildReport(tickerInput: string, options: ReportOptions): 
     // Everything numeric is computed here, in code.
     const price = quote?.price ?? null;
     const shares = m?.sharesOutstanding?.value ?? null;
-    const publicFloat = m?.publicFloat?.value ?? null;
+    // Public float comes only from Yahoo Finance (float shares × price), never from the 10-K cover page.
+    const floatShares = summary?.floatShares ?? null;
+    const publicFloat = floatShares != null && price != null ? toUsd(floatShares * price) : null;
     const avgVolume = quote?.avgVolume ?? null;
     const burn = m?.monthlyOperatingBurn;
     const data: Omit<ReportData, "narrative"> = {
@@ -134,7 +136,8 @@ export async function buildReport(tickerInput: string, options: ReportOptions): 
         marketCap: toUsd(quote?.marketCap),
         sharesOutstanding: shares,
         publicFloat,
-        publicFloatAsOf: m?.publicFloat?.asOf ?? null,
+        publicFloatAsOf: null, // Yahoo's figure is current, so there is no filing date to show
+        floatShares: toUsd(floatShares),
         avgDailyVolume: toUsd(avgVolume),
         avgDailyDollarVolume: avgVolume != null && price != null ? toUsd(avgVolume * price) : null,
         dailyTurnoverPct: avgVolume != null && shares ? (avgVolume / shares) * 100 : null,

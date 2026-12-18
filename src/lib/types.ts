@@ -304,8 +304,11 @@ export interface ReportData {
     price: number | null;
     marketCap: number | null;
     sharesOutstanding: number | null;
+    /** Dollar float: Yahoo Finance float shares × price (older reports used the 10-K cover page; see publicFloatAsOf). */
     publicFloat: number | null;
     publicFloatAsOf: string | null;
+    /** Yahoo Finance float, in shares. */
+    floatShares?: number | null;
     avgDailyVolume: number | null;
     avgDailyDollarVolume: number | null;
     dailyTurnoverPct: number | null;

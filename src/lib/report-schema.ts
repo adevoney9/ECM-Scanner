@@ -76,6 +76,15 @@ export const LetterNarrativeSchema = z.object({
   dataGaps: z.array(z.string()).describe("Items you could not confirm from the filings, so the banker can check before sending."),
 });
 
-/** `tradingApproach` is filled in by the report builder (fixed firm wording), not written by Claude. */
-export type LetterNarrative = z.infer<typeof LetterNarrativeSchema> & { format?: "letter"; tradingApproach?: string };
+/**
+ * Fields the report builder or the editor adds (Claude doesn't write them):
+ * `tradingApproach` is fixed firm wording; `custom` holds hand-edited replacements for text the page builds in code
+ * (date, headings, labels, the price/float bullets, signature block, disclaimer…), keyed by name.
+ */
+export const LetterExtrasSchema = z.object({
+  format: z.literal("letter").optional(),
+  tradingApproach: z.string().optional(),
+  custom: z.record(z.string(), z.string()).optional(),
+});
+export type LetterNarrative = z.infer<typeof LetterNarrativeSchema> & z.infer<typeof LetterExtrasSchema>;
 export const isLetter = (n: unknown): n is LetterNarrative => !!n && typeof n === "object" && "opening" in n && "strategy" in n;
