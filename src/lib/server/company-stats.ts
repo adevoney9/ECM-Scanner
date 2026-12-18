@@ -14,6 +14,8 @@ export interface RowStats {
 }
 
 const RUNWAY_TTL_MS = 7 * 86_400_000; // runway only changes when a new 10-Q/10-K is filed
+// A lookup that found nothing (SEC hiccup, missing setting, company with no cash data) is retried soon instead of being remembered for a week.
+const EMPTY_RETRY_MS = 3_600_000;
 const RUNWAY_LOOKUPS_PER_CALL = 8;
 
 /**
@@ -33,7 +35,10 @@ export async function statsFor(items: { cik: string; ticker: string | null }[]):
   const stored = await getCompanyStatsRows(ciks);
   const stale = ciks.filter((c) => {
     const row = stored.get(c);
-    return !row || Date.now() - new Date(row.updatedAt).getTime() > RUNWAY_TTL_MS;
+    if (!row) return true;
+    const age = Date.now() - new Date(row.updatedAt).getTime();
+    const empty = row.runwayMonths == null && !row.cashFlowPositive;
+    return age > (empty ? EMPTY_RETRY_MS : RUNWAY_TTL_MS);
   });
   for (const cik of stale.slice(0, RUNWAY_LOOKUPS_PER_CALL)) {
     const m = await getMetrics(cik).catch(() => null);
