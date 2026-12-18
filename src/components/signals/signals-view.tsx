@@ -8,6 +8,7 @@ import type { SignalKind, SignalRow } from "@/lib/types";
 import { fetchJson, useFetch } from "@/lib/use-fetch";
 import { SIGNALS_SEEN } from "@/lib/use-filing-poll";
 import { PageHeader } from "@/components/ui/card";
+import { HighGauge } from "@/components/ui/high-gauge";
 import { ErrorNote, Skeleton } from "@/components/ui/states";
 
 interface SignalsResponse {
@@ -28,6 +29,8 @@ export function SignalsView() {
   const [active, setActive] = useState<Set<SignalKind>>(new Set());
   // Triggers that were new when this page opened keep their "New" tag until you leave, even after they are marked seen.
   const [newKeys, setNewKeys] = useState<Set<string>>(new Set());
+  // Minimum market cap in $ millions (text so the box can be empty); remembered between visits.
+  const [minCapM, setMinCapM] = useState("");
   const [progress, setProgress] = useState<{ scanned: number; total: number } | null>(null);
 
   // Read company filings a couple at a time until everyone has been scanned, refreshing the list as results arrive.
@@ -55,6 +58,11 @@ export function SignalsView() {
   }, []);
 
   useEffect(() => {
+    const t = setTimeout(() => setMinCapM(localStorage.getItem("signals.minCapM") ?? ""), 0);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
     if (!data) return;
     const fresh = data.rows.flatMap((r) => r.newKinds.map((k) => `${r.cik}|${k}`));
     if (fresh.length === 0) return;
@@ -65,13 +73,12 @@ export function SignalsView() {
     return () => clearTimeout(t);
   }, [data]);
 
-  const rows = useMemo(() => {
-    const list = data?.rows ?? [];
-    if (active.size === 0) return list;
-    return list.filter((r) => [...active].every((k) => r.flags[k]));
-  }, [data, active]);
+  const minCap = Number(minCapM) > 0 ? Number(minCapM) * 1e6 : 0;
+  // Companies whose market cap is unknown are hidden once a minimum is set.
+  const capped = useMemo(() => (minCap > 0 ? (data?.rows ?? []).filter((r) => (r.marketCap ?? 0) >= minCap) : (data?.rows ?? [])), [data, minCap]);
+  const rows = useMemo(() => (active.size === 0 ? capped : capped.filter((r) => [...active].every((k) => r.flags[k]))), [capped, active]);
 
-  const counts = useMemo(() => Object.fromEntries(KINDS.map((k) => [k.key, (data?.rows ?? []).filter((r) => r.flags[k.key]).length])) as Record<SignalKind, number>, [data]);
+  const counts = useMemo(() => Object.fromEntries(KINDS.map((k) => [k.key, capped.filter((r) => r.flags[k.key]).length])) as Record<SignalKind, number>, [capped]);
   const scanning = progress != null && progress.scanned < progress.total;
 
   return (
@@ -102,6 +109,22 @@ export function SignalsView() {
             </button>
           );
         })}
+        <label className="ml-2 flex items-center gap-1.5 text-xs text-muted" title="Hide companies below this market cap (companies with no market cap data are hidden too)">
+          Min market cap $
+          <input
+            type="number"
+            min={0}
+            inputMode="decimal"
+            placeholder="0"
+            className="input w-20 py-1 text-xs"
+            value={minCapM}
+            onChange={(e) => {
+              setMinCapM(e.target.value);
+              localStorage.setItem("signals.minCapM", e.target.value);
+            }}
+          />
+          M
+        </label>
         {scanning && (
           <span className="ml-auto text-xs text-faint">
             Reading filings… {progress.scanned} of {progress.total} companies. Keep this page open; results appear as they come in.
@@ -113,7 +136,7 @@ export function SignalsView() {
       {!data && !error && <Skeleton className="h-96" />}
       {data && rows.length === 0 && (
         <div className="card p-8 text-center text-sm text-muted">
-          {scanning ? "Nothing yet. Still reading filings." : active.size ? "No companies match all the selected signals." : "No trigger events found right now."}
+          {scanning ? "Nothing yet. Still reading filings." : active.size || minCap > 0 ? "No companies match the selected signals and market cap filter." : "No trigger events found right now."}
         </div>
       )}
 
@@ -129,6 +152,7 @@ export function SignalsView() {
               <span className="font-semibold">{r.companyName}</span>
               {r.inPipeline && <span className="rounded bg-panel-3 px-1.5 py-0.5 text-[11px] text-muted">In pipeline</span>}
               <span className="ml-auto flex gap-5 text-xs text-muted">
+                <span className="flex items-center gap-1.5">vs 52-wk high <HighGauge price={r.price} high={r.fiftyTwoWeekHigh} compact className="w-16" /></span>
                 <span>Mkt cap <b className="text-text">{fmtMoneyCompact(r.marketCap)}</b></span>
                 <span>Avg daily $ <b className="text-text">{fmtMoneyCompact(r.avgDollarVolume)}</b></span>
                 <span>Today <b className={cn(r.priceChangePct != null && r.priceChangePct >= 0 ? "text-up" : "text-down")}>{r.priceChangePct != null ? fmtPctChange(r.priceChangePct) : "—"}</b></span>

@@ -5,6 +5,7 @@ import { getQuotes } from "./yahoo";
 export interface RowStats {
   marketCap: number | null;
   price: number | null;
+  fiftyTwoWeekHigh: number | null;
   avgVolume: number | null;
   avgDollarVolume: number | null;
   runwayMonths: number | null;
@@ -65,6 +66,7 @@ export async function statsFor(items: { cik: string; ticker: string | null }[]):
     stats[cik] = {
       marketCap: q?.marketCap ?? null,
       price: q?.price ?? null,
+      fiftyTwoWeekHigh: q?.fiftyTwoWeekHigh ?? null,
       avgVolume: q?.avgVolume ?? null,
       avgDollarVolume: q?.avgVolume != null && q.price != null ? q.avgVolume * q.price : null,
       runwayMonths: r?.runwayMonths ?? null,

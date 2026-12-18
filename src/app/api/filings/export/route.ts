@@ -76,6 +76,7 @@ interface Row {
   filed: string;
   marketCap: number | null;
   price: number | null;
+  pctOfHigh: number | null;
   shares: number | null;
   cash: number | null;
   cashAsOf: string;
@@ -100,6 +101,7 @@ function toRow(filings: FilingEvent[], co: EdgarCompany | null, q: QuoteLite | u
     filed: filings.map((x) => x.filingDate).sort().at(-1) ?? "",
     marketCap: q?.marketCap ?? null,
     price: q?.price ?? null,
+    pctOfHigh: q?.price != null && q.fiftyTwoWeekHigh ? Math.min(1, q.price / q.fiftyTwoWeekHigh) : null,
     shares: m?.sharesOutstanding?.value ?? null,
     cash: m?.cash?.value ?? null,
     cashAsOf: m?.cash?.asOf ?? "",
@@ -125,6 +127,7 @@ function addSheet(wb: ExcelJS.Workbook, name: string, rows: Row[]) {
     { header: "Filed", key: "filed", width: 12 },
     { header: "Market cap", key: "marketCap", width: 16, style: { numFmt: usd } },
     { header: "Price", key: "price", width: 10, style: { numFmt: '"$"#,##0.00' } },
+    { header: "% of 52-wk high", key: "pctOfHigh", width: 16, style: { numFmt: "0%" } },
     { header: "Shares outstanding", key: "shares", width: 19, style: { numFmt: "#,##0" } },
     { header: "Cash & equivalents", key: "cash", width: 19, style: { numFmt: usd } },
     { header: "Cash as of", key: "cashAsOf", width: 12 },

@@ -23,6 +23,7 @@ function toQuoteLite(q: Loose): QuoteLite {
     marketCap: num(q.marketCap),
     volume: num(q.regularMarketVolume),
     avgVolume: num(q.averageDailyVolume3Month) ?? num(q.averageDailyVolume10Day),
+    fiftyTwoWeekHigh: num(q.fiftyTwoWeekHigh),
     quoteType: str(q.quoteType),
     exchange: str(q.fullExchangeName) ?? str(q.exchange),
     marketState: str(q.marketState),

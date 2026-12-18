@@ -10,6 +10,7 @@ import { getLastPoll, pollNow, useOnFilingsUpdated } from "@/lib/use-filing-poll
 import { fetchJson, useFetch } from "@/lib/use-fetch";
 import { Badge, FormBadge } from "@/components/ui/badge";
 import { Card, PageHeader } from "@/components/ui/card";
+import { HighGauge } from "@/components/ui/high-gauge";
 import { Empty, ErrorNote, Skeleton, Spinner } from "@/components/ui/states";
 
 type Family = "S-3" | "F-3" | "424B5";
@@ -275,6 +276,9 @@ function StatCells({ stats }: { stats?: RowStats }) {
     <div className="hidden shrink-0 items-center gap-5 text-right text-xs lg:flex">
       <Cell label="Mkt cap" width="w-20">
         {stats ? (stats.marketCap != null ? fmtMoneyCompact(stats.marketCap) : dash) : "…"}
+      </Cell>
+      <Cell label="vs 52-wk high" width="w-20">
+        {stats ? <HighGauge price={stats.price} high={stats.fiftyTwoWeekHigh} compact /> : "…"}
       </Cell>
       <Cell label="Avg daily vol" width="w-32">
         {stats ? (

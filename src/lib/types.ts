@@ -29,6 +29,8 @@ export interface MarketSnapshot {
   price: number | null;
   changePercent: number | null;
   marketCap: number | null;
+  /** 52-week high (added later, so older saved snapshots lack it until the next refresh). */
+  fiftyTwoWeekHigh?: number | null;
   currency: string | null;
   exchange: string | null;
   updatedAt: string;
@@ -77,6 +79,7 @@ export interface QuoteLite {
   volume: number | null;
   /** Average daily share volume (3-month, falling back to 10-day). */
   avgVolume: number | null;
+  fiftyTwoWeekHigh: number | null;
   quoteType: string | null;
   exchange: string | null;
   marketState: string | null;
@@ -383,6 +386,7 @@ export interface SignalRow extends CompanySignals {
   details: Partial<Record<SignalKind, string>>;
   priceChangePct: number | null;
   price: number | null;
+  fiftyTwoWeekHigh: number | null;
   marketCap: number | null;
   avgDollarVolume: number | null;
   inPipeline: boolean;
