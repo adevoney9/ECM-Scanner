@@ -106,10 +106,6 @@ function LetterView({ id, report }: { id: string; report: Report }) {
           m.dailyTurnoverPct != null ? `, or ${fmtNumber(m.dailyTurnoverPct, 2)}% of shares outstanding` : ""
         }.`
       : "";
-  const floatBit = [
-    m.publicFloat != null ? `public float of ${money(m.publicFloat)}${m.floatShares ? ` (${num(m.floatShares)} shares)` : ""}` : null,
-    m.shortPercentOfFloat != null ? `short interest of ${fmtNumber(m.shortPercentOfFloat, 1)}% of float` : null,
-  ].filter(Boolean);
 
   // Text the page builds in code can be overridden by hand: the edit is saved under `custom[key]`.
   const ov = (k: string, def: string) => n.custom?.[k] ?? def;
@@ -128,7 +124,6 @@ function LetterView({ id, report }: { id: string; report: Report }) {
   const hasText = (k: string, def: string) => editing || !!(n.custom?.[k] ?? def);
 
   const valuationDefault = priceBits.length > 0 ? `${priceBits.join(", ")}. ${volumeBit}`.trim() : "";
-  const floatDefault = floatBit.length > 0 ? `${floatBit.join("; ")}.` : "";
   const babyShelfDefault =
     m.babyShelfCeilingUsd != null
       ? `**Baby-shelf note:** public float is under $75 million, so Form S-3 General Instruction I.B.6 would limit sales to roughly **${money(m.babyShelfCeilingUsd)}** in any 12 months (one-third of public float; estimate based on ${m.floatShares != null ? "Yahoo Finance float" : "public float"}).`
@@ -235,25 +230,12 @@ function LetterView({ id, report }: { id: string; report: Report }) {
                           <b>{ed("valLabel", "Share Price & Valuation:")}</b> {ed("valText", valuationDefault, true)}
                         </li>
                       )}
-                      {hasText("floatText", floatDefault) && (
-                        <li>
-                          <b>{ed("floatLabel", "Float & Positioning:")}</b> {ed("floatText", floatDefault, true)}
-                        </li>
-                      )}
                       <li>
                         <b>{ed("implLabel", "Implications for ATM Execution:")}</b>{" "}
                         {editing ? (
                           <Txt edit value={n.tradingImplications} onChange={(v) => edit((x) => void (x.tradingImplications = v))} />
                         ) : (
                           n.tradingImplications
-                        )}
-                      </li>
-                      <li>
-                        <b>{ed("approachLabel", "Execution Approach:")}</b>{" "}
-                        {editing ? (
-                          <Txt edit value={n.tradingApproach ?? FIRM.tradingApproach} onChange={(v) => edit((x) => void (x.tradingApproach = v))} />
-                        ) : (
-                          n.tradingApproach ?? FIRM.tradingApproach
                         )}
                       </li>
                     </ul>
@@ -265,10 +247,18 @@ function LetterView({ id, report }: { id: string; report: Report }) {
                   </>
                 )}
 
-                {show("strategy") && n.strategy.length > 0 && (
+                {show("strategy") && (
                   <>
                     <Heading n={++sectionNo}>{ed("h2", "Proposed AC Sunshine ATM Execution Strategy")}</Heading>
                     <ul className="mb-3 list-disc space-y-1.5 pl-9">
+                      <li>
+                        <b>{ed("approachLabel", "Execution Approach:")}</b>{" "}
+                        {editing ? (
+                          <Txt edit value={n.tradingApproach ?? FIRM.tradingApproach} onChange={(v) => edit((x) => void (x.tradingApproach = v))} />
+                        ) : (
+                          n.tradingApproach ?? FIRM.tradingApproach
+                        )}
+                      </li>
                       {n.strategy.map((s, i) => (
                         <li key={i}>
                           {editing ? (
