@@ -396,6 +396,22 @@ export interface SignalRow extends CompanySignals {
 
 // ---------- Contacts ----------
 
+/** A person or contact point found in an SEC filing; every one carries the filing it came from. */
+export interface ContactSuggestion {
+  kind: "insider" | "ir";
+  name: string;
+  /** Officer title, "Director", or the heading it appeared under ("Investor Relations"). */
+  title: string | null;
+  email: string | null;
+  phone: string | null;
+  source: { form: string; filed: string; url: string };
+}
+
+export interface ContactSuggestions {
+  people: ContactSuggestion[];
+  ir: ContactSuggestion[];
+}
+
 export interface Contact {
   id: string;
   ticker: string;

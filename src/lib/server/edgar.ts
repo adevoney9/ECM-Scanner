@@ -519,6 +519,23 @@ export async function getMainDocumentName(cik: string, accession: string): Promi
   return docs[0]?.name ?? null;
 }
 
+/** File names in a filing's folder (for finding exhibits such as the earnings press release). */
+export async function listFilingFiles(cik: string, accession: string): Promise<string[]> {
+  if (!/^[\d-]+$/.test(accession)) throw new UserFacingError("Invalid filing reference.", 400);
+  const dir = `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${accession.replace(/-/g, "")}`;
+  return cached(`sec:files:${dir}`, 30 * 60_000, async () => {
+    const listing = await secJson<{ directory?: { item?: { name: string }[] } }>(`${dir}/index.json`);
+    return (listing.directory?.item ?? []).map((i) => i.name);
+  });
+}
+
+/** A filing document exactly as filed (no HTML-to-text conversion); used for the XML in ownership forms (Forms 3/4). */
+export async function getRawDocument(cik: string, accession: string, document: string): Promise<string> {
+  if (!/^[\w.\-]+$/.test(document) || !/^[\d-]+$/.test(accession)) throw new UserFacingError("Invalid filing reference.", 400);
+  const url = filingUrl(cik, accession, document);
+  return cached(`sec:raw:${url}`, 30 * 60_000, async () => (await secFetch(url)).text());
+}
+
 /** Download a filing document and convert it to plain text for analysis. */
 export async function getFilingText(cik: string, accession: string, document: string): Promise<string> {
   if (!/^[\w.\-]+$/.test(document) || !/^[\d-]+$/.test(accession)) {
