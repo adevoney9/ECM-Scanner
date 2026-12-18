@@ -169,6 +169,14 @@ export interface RecentFiling {
   description: string | null;
 }
 
+/** A company's recent filings (newest first) from the submissions index only; no XBRL download. */
+export function getFilingList(cikInput: string): Promise<FilingRef[]> {
+  const cik = padCik(cikInput);
+  return cached(`sec:filinglist:${cik}`, 10 * 60_000, async () =>
+    toFilings(cik, await secJson<Submissions>(`https://data.sec.gov/submissions/CIK${cik}.json`)),
+  );
+}
+
 /** Latest filings for one company, from the submissions index only (no XBRL download). */
 export async function getRecentFilings(cikInput: string, sinceDate: string): Promise<RecentFiling[]> {
   const cik = padCik(cikInput);

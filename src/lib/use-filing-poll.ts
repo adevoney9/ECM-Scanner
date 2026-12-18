@@ -62,3 +62,43 @@ export function useFilingBadge(): number {
 
   return count;
 }
+
+// ---------- Signals badge ----------
+
+export const SIGNALS_SEEN = "signals:seen";
+
+/**
+ * Counts new trigger events for the sidebar. Every few minutes it reads the filings of any companies that are
+ * due for a rescan (a couple per request), then asks how many triggers appeared since the Signals page was last opened.
+ */
+export function useSignalsBadge(): number {
+  const [count, setCount] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        let pending = 1;
+        for (let i = 0; i < 12 && pending > 0 && !cancelled; i++) {
+          pending = (await fetchJson<{ pending: number }>("/api/signals/scan", { method: "POST" })).pending;
+        }
+        const r = await fetchJson<{ unseen: number }>("/api/signals");
+        if (!cancelled) setCount(r.unseen);
+      } catch {
+        /* the badge is a convenience */
+      }
+    };
+    const first = setTimeout(refresh, 2000);
+    const timer = setInterval(refresh, POLL_EVERY_MS);
+    const onSeen = () => setCount(0);
+    window.addEventListener(SIGNALS_SEEN, onSeen);
+    return () => {
+      cancelled = true;
+      clearTimeout(first);
+      clearInterval(timer);
+      window.removeEventListener(SIGNALS_SEEN, onSeen);
+    };
+  }, []);
+
+  return count;
+}

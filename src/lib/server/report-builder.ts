@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { EMPHASIS, SECTIONS, type ReportOptions } from "@/lib/report-options";
 import type { FilingRef, Report, ReportData } from "@/lib/types";
+import { FIRM } from "@/lib/firm";
 import { generateReportNarrative } from "./claude";
 import { addActivity, findProspect, insertReport, newId } from "./db";
 import { getCompany, getFilingText, getFinancialHistory, lookupTicker } from "./edgar";
@@ -34,11 +35,19 @@ const AUDIENCE = {
   board: "the board of directors: focus on governance, risk, dilution and capital allocation trade-offs.",
 } as const;
 
+const STYLE = {
+  straightforward:
+    "Writing style: STRAIGHTFORWARD, like the sample in the system prompt. Plain, confident, relationship-style prose that a CEO or CFO reads in one pass. Name one or two concrete, recent company events (a raise, a regulatory, clinical or commercial milestone, a launch) and say why capital efficiency matters next. Do NOT recite balance-sheet detail: no cash-and-investments breakdowns, operating cash-flow figures, individual note tranches, coupons or repayment dates. Use at most one or two numbers per paragraph and round them (\"about $1.9 billion\"). Do not open sentences with \"Per your 10-Q\" or cite filing dates; write \"your recent results\" or simply state the fact. If the filings do not name an ATM agent, say so in one short clause at most (or leave it to dataGaps). Short sentences; no stacked clauses.",
+  financial:
+    "Writing style: FINANCIAL DETAIL. The reader is a finance professional, so specific figures from the filings are welcome: cash and investments, burn, debt structure and maturities, and the existing ATM or shelf position, with the filing and period they come from. Still keep sentences clear and avoid stacking more than two or three numbers in one sentence.",
+} as const;
+
 /** Turns the banker's choices into plain instructions for Claude. */
 function instructionsFor(o: ReportOptions): string {
   const omitted = SECTIONS.filter((s) => o.hide.includes(s.key)).map((s) => s.label);
   const lines = [
     `Audience: ${AUDIENCE[o.audience]}`,
+    STYLE[o.style],
     LENGTH_RULES[o.length],
     o.emphasis.length
       ? `In the situation and strategy parts, lead with and give most weight to: ${o.emphasis
@@ -165,6 +174,7 @@ export async function buildReport(tickerInput: string, options: ReportOptions): 
       filings: docs.map((d) => ({ form: d.form, filed: d.date, text: d.text })),
     });
 
+    narrative.tradingApproach = FIRM.tradingApproach; // fixed, compliance-reviewable wording; editable on the report
     if (!firmProfile.trim()) narrative.firmIntro = "[AC Sunshine Securities introduction to be added before sending. See firm-profile.md.]";
     const report: Report = {
       id: newId(),

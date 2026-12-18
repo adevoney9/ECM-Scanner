@@ -63,7 +63,7 @@ export const LetterNarrativeSchema = z.object({
     .describe("2-3 sentences introducing AC Sunshine Securities LLC using ONLY <firm_profile>. If it is empty, use the placeholder text from the system prompt."),
   situation: z
     .string()
-    .describe("3-5 sentences giving the bank's view of the company's capital position: recent raises, existing shelf/ATM and agent, runway, upcoming catalysts. Why capital efficiency matters now."),
+    .describe("3-5 sentences giving the bank's view of the company's capital position and why capital efficiency matters now, anchored on a recent raise or ATM draw and the upcoming catalysts. How much balance-sheet detail (cash, burn, debt, shelf/ATM terms) to include is set by the writing style in <report_instructions>."),
   strategyLeadIn: z.string().describe("1-2 sentences leading into the proposed execution approach, based on the company's trading profile."),
   tradingImplications: z
     .string()
@@ -76,5 +76,6 @@ export const LetterNarrativeSchema = z.object({
   dataGaps: z.array(z.string()).describe("Items you could not confirm from the filings, so the banker can check before sending."),
 });
 
-export type LetterNarrative = z.infer<typeof LetterNarrativeSchema> & { format?: "letter" };
+/** `tradingApproach` is filled in by the report builder (fixed firm wording), not written by Claude. */
+export type LetterNarrative = z.infer<typeof LetterNarrativeSchema> & { format?: "letter"; tradingApproach?: string };
 export const isLetter = (n: unknown): n is LetterNarrative => !!n && typeof n === "object" && "opening" in n && "strategy" in n;

@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { Client, InValue } from "@libsql/client";
 import type { AnalysisResult } from "@/lib/analysis-schema";
-import type { ProspectShelf, ActivityEntry, Contact, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
+import type { CompanySignals, ProspectShelf, ActivityEntry, Contact, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
 import { UserFacingError } from "./http";
 
 /**
@@ -133,6 +133,25 @@ const MIGRATIONS: string[] = [
     accession   TEXT,
     url         TEXT,
     updated_at  TEXT NOT NULL
+  );
+  `,
+  `
+  CREATE TABLE company_signals (
+    cik                TEXT PRIMARY KEY,
+    ticker             TEXT,
+    company_name       TEXT NOT NULL,
+    periodic_accession TEXT,
+    data               TEXT NOT NULL,   -- JSON CompanySignals
+    updated_at         TEXT NOT NULL
+  );
+  `,
+  `
+  CREATE TABLE signal_alerts (
+    cik           TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    seen          INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (cik, kind)
   );
   `,
 ];
@@ -675,4 +694,79 @@ export async function updateContact(id: string, f: ContactFields): Promise<Conta
 
 export async function deleteContact(id: string): Promise<boolean> {
   return (await run("DELETE FROM contacts WHERE id = ?", [id])) > 0;
+}
+
+// ---------- trigger signals ----------
+
+/** Companies worth watching for trigger events: the pipeline first, then recent S-3 / F-3 / 424B5 filers. */
+export async function signalUniverse(limit = 250): Promise<{ cik: string; ticker: string | null; name: string }[]> {
+  const out = new Map<string, { cik: string; ticker: string | null; name: string }>();
+  for (const p of await all("SELECT cik, ticker, name FROM prospects WHERE cik IS NOT NULL")) {
+    out.set(String(p.cik), { cik: String(p.cik), ticker: String(p.ticker), name: String(p.name) });
+  }
+  const since = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10);
+  const rows = await all(
+    `SELECT cik, MAX(ticker) AS ticker, MAX(company_name) AS name, MAX(filing_date) AS d FROM filing_events
+     WHERE (form LIKE 'S-3%' OR form LIKE 'F-3%' OR form = '424B5') AND filing_date >= ? AND cik != ''
+     GROUP BY cik ORDER BY d DESC LIMIT ?`,
+    [since, limit],
+  );
+  for (const r of rows) {
+    if (out.size >= limit) break;
+    if (!out.has(String(r.cik))) out.set(String(r.cik), { cik: String(r.cik), ticker: (r.ticker as string | null) ?? null, name: String(r.name) });
+  }
+  return [...out.values()];
+}
+
+export async function getSignalRows(ciks: string[]): Promise<Map<string, CompanySignals>> {
+  const out = new Map<string, CompanySignals>();
+  for (let i = 0; i < ciks.length; i += 200) {
+    const chunk = ciks.slice(i, i + 200);
+    const rows = await all(`SELECT * FROM company_signals WHERE cik IN (${chunk.map(() => "?").join(",")})`, chunk);
+    for (const r of rows) {
+      const data = parseJson<CompanySignals | null>(r.data, null);
+      if (data) out.set(String(r.cik), { ...data, updatedAt: String(r.updated_at) });
+    }
+  }
+  return out;
+}
+
+export async function upsertSignalRow(s: Omit<CompanySignals, "updatedAt">): Promise<void> {
+  await run(
+    `INSERT INTO company_signals (cik, ticker, company_name, periodic_accession, data, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(cik) DO UPDATE SET ticker = excluded.ticker, company_name = excluded.company_name,
+       periodic_accession = excluded.periodic_accession, data = excluded.data, updated_at = excluded.updated_at`,
+    [s.cik, s.ticker, s.companyName, s.periodic?.accession ?? null, JSON.stringify(s), new Date().toISOString()],
+  );
+}
+
+/**
+ * Keeps the "new signal" list in step with what is active right now.
+ * `active` is every (cik, kind) that currently has a trigger. New ones are recorded as unseen; ones that
+ * stopped being active are forgotten, so they notify again if they come back. The very first run records
+ * everything as already seen so the badge doesn't start with a flood.
+ * Returns the unseen (cik|kind) keys.
+ */
+export async function syncSignalAlerts(active: { cik: string; kind: string }[]): Promise<Set<string>> {
+  const existing = await all("SELECT cik, kind, seen FROM signal_alerts");
+  const firstRun = existing.length === 0;
+  const have = new Set(existing.map((r) => `${r.cik}|${r.kind}`));
+  const now = new Date().toISOString();
+  const activeKeys = new Set(active.map((a) => `${a.cik}|${a.kind}`));
+  const stmts: { sql: string; args?: InValue[] }[] = [];
+  for (const a of active) {
+    if (!have.has(`${a.cik}|${a.kind}`)) {
+      stmts.push({ sql: "INSERT OR IGNORE INTO signal_alerts (cik, kind, first_seen_at, seen) VALUES (?, ?, ?, ?)", args: [a.cik, a.kind, now, firstRun ? 1 : 0] });
+    }
+  }
+  for (const r of existing) {
+    if (!activeKeys.has(`${r.cik}|${r.kind}`)) stmts.push({ sql: "DELETE FROM signal_alerts WHERE cik = ? AND kind = ?", args: [String(r.cik), String(r.kind)] });
+  }
+  await batch(stmts);
+  const unseen = await all("SELECT cik, kind FROM signal_alerts WHERE seen = 0");
+  return new Set(unseen.map((r) => `${r.cik}|${r.kind}`));
+}
+
+export async function markSignalAlertsSeen(): Promise<void> {
+  await run("UPDATE signal_alerts SET seen = 1 WHERE seen = 0");
 }

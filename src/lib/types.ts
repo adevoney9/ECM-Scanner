@@ -346,6 +346,47 @@ export interface Report extends ReportSummary {
   data: ReportData;
 }
 
+// ---------- Trigger signals ----------
+
+/** What a company's latest periodic report says about its at-the-market program (read by Claude from the filing text). */
+export interface AtmDisclosure {
+  hasAtm: boolean;
+  agents: string[];
+  programSizeUsd: number | null;
+  soldToDateUsd: number | null;
+  remainingUsd: number | null;
+  asOf: string | null;
+  note: string;
+}
+
+export interface CompanySignals {
+  cik: string;
+  ticker: string | null;
+  companyName: string;
+  updatedAt: string;
+  /** Latest S-3 / F-3 and whether it is effective and has been used. */
+  shelf: { form: string; filingDate: string; effectiveDate: string | null; takedownSince: boolean; url: string } | null;
+  /** The periodic report (10-Q / 10-K) the ATM and going-concern readings come from. */
+  periodic: { form: string; filingDate: string; accession: string; url: string } | null;
+  goingConcern: boolean;
+  atm: AtmDisclosure | null;
+}
+
+export type SignalKind = "shelfUnused" | "atmNearlyUsed" | "goingConcern" | "priceJump";
+
+export interface SignalRow extends CompanySignals {
+  flags: Record<SignalKind, boolean>;
+  /** Short human text for each active flag. */
+  details: Partial<Record<SignalKind, string>>;
+  priceChangePct: number | null;
+  price: number | null;
+  marketCap: number | null;
+  avgDollarVolume: number | null;
+  inPipeline: boolean;
+  /** Triggers that appeared since the Signals page was last opened. */
+  newKinds: SignalKind[];
+}
+
 // ---------- Contacts ----------
 
 export interface Contact {

@@ -210,6 +210,14 @@ function LetterView({ id, report }: { id: string; report: Report }) {
                           n.tradingImplications
                         )}
                       </li>
+                      <li>
+                        <b>Execution Approach:</b>{" "}
+                        {editing ? (
+                          <Txt edit value={n.tradingApproach ?? FIRM.tradingApproach} onChange={(v) => edit((x) => void (x.tradingApproach = v))} />
+                        ) : (
+                          n.tradingApproach ?? FIRM.tradingApproach
+                        )}
+                      </li>
                     </ul>
                     {show("babyShelfNote") && m.babyShelfCeilingUsd != null && (
                       <p className="mb-3 rounded border-l-4 bg-slate-50 p-2 text-[13px]" style={{ borderColor: GOLD }}>

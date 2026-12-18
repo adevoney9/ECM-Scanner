@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { AnalysisSchema, type AnalysisResult } from "@/lib/analysis-schema";
+import { z } from "zod";
 import { LetterNarrativeSchema, type LetterNarrative } from "@/lib/report-schema";
 import { UserFacingError } from "./http";
 
@@ -135,6 +136,10 @@ You receive: <computed_data> (figures calculated by code from SEC and market dat
 
 Voice: first person plural ("we", "our") from the bank, addressed to the reader as "you / your" or by company name. Warm, confident, professional; the reader is an executive.
 
+Tone reference (the bank's own letter to another client; match this register when <report_instructions> asks for the straightforward style; never copy its facts or wording):
+"We view Kodiak's recent $69 million ATM draw as a smart, opportunistic step. However, as you approach your 2027 BLA catalysts for Zenkuda and KSI-101, capital efficiency will be critical. AC Sunshine Securities offers a specialized execution framework. To ensure minimal market impact while successfully capitalizing on upcoming valuation inflexion points, we have analyzed KOD's current market dynamics to design a disciplined, volume-aware At-the-Market (ATM) distribution strategy."
+Note how it works: one concrete recent event, one upcoming catalyst, a clear point of view, then the offer. It does not walk through the balance sheet.
+
 Rules:
 - Facts about the company come only from the filings or <computed_data>. If something is not stated, add it to dataGaps; never fill gaps from outside knowledge or guess. Use specific, recent facts (clinical, product, commercial or financial milestones; planned filings; raises since the last balance sheet) in the opening and situation.
 - Facts about AC Sunshine Securities come ONLY from <firm_profile>. Never invent a track record, ranking, deal count, client, team size or capability. In "strategy", use only the execution framework in <firm_profile>, tailored to the company (for example, tie catalyst-driven tranches to a catalyst named in the filings). Write firmIntro from whatever <firm_profile> says about who the firm is and what it specializes in (restate it in 2-3 sentences; do not add anything). If <firm_profile> is empty, return an empty firmIntro and keep strategy generic, clearly labelled as a framework to discuss.
@@ -191,4 +196,41 @@ export async function generateReportNarrative(input: ReportInput): Promise<Repor
     model: response.model,
     usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
   };
+}
+
+// ---------- ATM program disclosure (for the Signals tab) ----------
+
+const AtmDisclosureSchema = z.object({
+  hasAtm: z.boolean().describe("True if the company has (or had) an at-the-market / equity distribution / sales agreement program described in the excerpts."),
+  agents: z.array(z.string()).describe("Sales agents / managers named for the most recent program; empty if none are named."),
+  programSizeUsd: z.number().nullable().describe("Total size of the most recent program in whole US dollars, if stated."),
+  soldToDateUsd: z.number().nullable().describe("Gross proceeds sold under that program so far, in whole US dollars, if stated."),
+  remainingUsd: z.number().nullable().describe("Amount still available to sell under that program, in whole US dollars, only if the filing states it."),
+  asOf: z.string().nullable().describe("Date the usage figures are stated as of (YYYY-MM-DD), if given."),
+  note: z.string().describe("One sentence: what the filing says about the program (for example 'new $150M program with TD Cowen, $42M sold through Sept 30')."),
+});
+
+const ATM_SYSTEM_PROMPT = `You read short excerpts from a public company's quarterly or annual report and report what it says about its at-the-market (ATM) equity program.
+
+Rules:
+- Use only what the excerpts state. If a figure is not stated, return null; never estimate or calculate one yourself.
+- If several programs are described, report the most recent one that is still active (a newer agreement replaces older, exhausted ones).
+- Convert amounts to whole US dollars ("$42.5 million" is 42500000).
+- Dates as YYYY-MM-DD.
+- If the excerpts only mention ATMs in generic risk-factor language and describe no actual agreement, return hasAtm false.`;
+
+export async function extractAtmDisclosure(companyName: string, form: string, excerpts: string) {
+  try {
+    const response = await getClient().messages.parse({
+      model: ANALYSIS_MODEL,
+      max_tokens: 2000,
+      system: ATM_SYSTEM_PROMPT,
+      output_config: { effort: "low", format: zodOutputFormat(AtmDisclosureSchema) },
+      messages: [{ role: "user", content: `<excerpts company="${companyName}" form="${form}">\n${excerpts}\n</excerpts>\n\nWhat does the filing say about the ATM program?` }],
+    });
+    if (response.stop_reason === "refusal" || !response.parsed_output) return null;
+    return response.parsed_output;
+  } catch (error) {
+    throw translateError(error);
+  }
 }

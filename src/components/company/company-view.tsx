@@ -14,6 +14,7 @@ import { Card } from "@/components/ui/card";
 import { Empty, ErrorNote, Skeleton } from "@/components/ui/states";
 import { AnalysisCard } from "./analysis-card";
 import { AskPanel } from "./ask-panel";
+import { AtmCalculator } from "./atm-calculator";
 import { AtmReadiness } from "./atm-readiness";
 import { ContactsPanel } from "./contacts-panel";
 import { FilingsTable } from "./filings-table";
@@ -166,6 +167,7 @@ export function CompanyView({ ticker: rawTicker }: { ticker: string }) {
         </div>
 
         <div className="space-y-6">
+          <AtmCalculator summary={s} />
           {prospects.data ? (
             <ProspectPanel prospect={prospect} onChange={setProspect} onAdd={() => setAdding(true)} />
           ) : (

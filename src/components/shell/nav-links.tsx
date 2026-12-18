@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, FilePen, FileSearch, FileSpreadsheet, KanbanSquare, LayoutDashboard } from "lucide-react";
+import { Bell, FilePen, FileSearch, FileSpreadsheet, KanbanSquare, LayoutDashboard, Zap } from "lucide-react";
 import { cn } from "@/lib/format";
-import { useFilingBadge } from "@/lib/use-filing-poll";
+import { useFilingBadge, useSignalsBadge } from "@/lib/use-filing-poll";
 
 const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard, match: (p: string) => p === "/" },
@@ -15,6 +15,7 @@ const NAV = [
     match: (p: string) => p.startsWith("/pipeline") || p.startsWith("/companies"),
   },
   { href: "/notifications", label: "Notifications", icon: Bell, match: (p: string) => p.startsWith("/notifications") },
+  { href: "/signals", label: "Signals", icon: Zap, match: (p: string) => p.startsWith("/signals") },
   { href: "/reports", label: "Reports", icon: FilePen, match: (p: string) => p.startsWith("/reports") },
   { href: "/enrich", label: "Upload & Enrich", icon: FileSpreadsheet, match: (p: string) => p.startsWith("/enrich") },
   { href: "/filings", label: "Filing Search", icon: FileSearch, match: (p: string) => p.startsWith("/filings") },
@@ -26,7 +27,7 @@ export function NavLinks({ activePath }: { activePath?: string | null }) {
 }
 
 function LiveNav() {
-  return <NavList path={usePathname()} badges={{ "/notifications": useFilingBadge() }} />;
+  return <NavList path={usePathname()} badges={{ "/notifications": useFilingBadge(), "/signals": useSignalsBadge() }} />;
 }
 
 function NavList({ path, badges = {} }: { path: string | null; badges?: Record<string, number> }) {

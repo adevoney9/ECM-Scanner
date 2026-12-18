@@ -60,6 +60,7 @@ export const ReportOptionsSchema = z.object({
   fromTitle: z.string().max(160).default(""),
   // How Claude writes it
   audience: z.enum(["cfo", "ceo", "board"]).default("cfo"),
+  style: z.enum(["straightforward", "financial"]).default("straightforward"),
   length: z.enum(["brief", "standard", "detailed"]).default("standard"),
   emphasis: z.array(z.enum(EMPHASIS.map((e) => e.key) as [string, ...string[]])).max(6).default([]),
   focusNotes: z.string().max(2000).default(""),

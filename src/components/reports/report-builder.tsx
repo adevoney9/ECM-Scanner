@@ -113,6 +113,12 @@ export function ReportBuilder() {
                   <option value="board">The board (governance & dilution)</option>
                 </select>
               </Field>
+              <Field label="Writing style">
+                <select className="input" value={o.style} onChange={(e) => set("style", e.target.value as ReportOptions["style"])}>
+                  <option value="straightforward">Straightforward (plain, relationship tone)</option>
+                  <option value="financial">Financial detail (figures & filing cites)</option>
+                </select>
+              </Field>
               <Field label="Length">
                 <select className="input" value={o.length} onChange={(e) => set("length", e.target.value as ReportOptions["length"])}>
                   <option value="brief">Brief</option>
