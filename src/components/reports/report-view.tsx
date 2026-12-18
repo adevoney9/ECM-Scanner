@@ -90,9 +90,13 @@ function LetterView({ id, report }: { id: string; report: Report }) {
   const compact = opts.density === "compact";
   let sectionNo = 0;
 
-  const recipientName = opts.recipientName || d.recipient?.name || "";
-  const recipientTitle = opts.recipientTitle || d.recipient?.title || "";
-  const addressLines = opts.recipientAddress.trim() ? opts.recipientAddress.split("\n") : (d.recipient?.addressLines ?? []);
+  // Hand edits on the page (saved in n.custom) win, even when emptied; otherwise the Display-panel value, then Yahoo's guess.
+  const recipientName = n.custom?.recipientName ?? (opts.recipientName || d.recipient?.name || "");
+  const recipientTitle = n.custom?.recipientTitle ?? (opts.recipientTitle || d.recipient?.title || "");
+  const addressText = n.custom?.recipientAddress ?? (opts.recipientAddress.trim() ? opts.recipientAddress : (d.recipient?.addressLines ?? []).join("\n"));
+  const addressLines = addressText.split("\n").filter((l) => l.trim());
+  const fromName = n.custom?.fromName ?? (opts.fromName || FIRM.signatory);
+  const fromTitle = n.custom?.fromTitle ?? (opts.fromTitle || FIRM.signatoryTitle);
   const m = d.market;
 
   const priceBits = [
@@ -196,10 +200,10 @@ function LetterView({ id, report }: { id: string; report: Report }) {
 
                 {editing ? (
                   <div className="mb-4 space-y-1">
-                    <input className={boxCls} placeholder="Recipient name" value={recipientName} onChange={(e) => setOpt("recipientName", e.target.value)} />
-                    <input className={boxCls} placeholder="Recipient title" value={recipientTitle} onChange={(e) => setOpt("recipientTitle", e.target.value)} />
+                    <input className={boxCls} placeholder="Recipient name" value={recipientName} onChange={(e) => setOv("recipientName", e.target.value)} />
+                    <input className={boxCls} placeholder="Recipient title" value={recipientTitle} onChange={(e) => setOv("recipientTitle", e.target.value)} />
                     <input className={boxCls} value={ov("company", d.company.name)} onChange={(e) => setOv("company", e.target.value)} />
-                    <textarea className={boxCls} rows={3} placeholder="Address (one line per row)" value={addressLines.join("\n")} onChange={(e) => setOpt("recipientAddress", e.target.value)} />
+                    <textarea className={boxCls} rows={3} placeholder="Address (one line per row)" value={addressText} onChange={(e) => setOv("recipientAddress", e.target.value)} />
                   </div>
                 ) : (
                   <div className="mb-4">
@@ -287,13 +291,13 @@ function LetterView({ id, report }: { id: string; report: Report }) {
                   <div className="h-14" />
                   {editing ? (
                     <div className="space-y-1">
-                      <input className={`${boxCls} font-bold`} value={opts.fromName || FIRM.signatory} onChange={(e) => setOpt("fromName", e.target.value)} />
-                      <input className={boxCls} value={opts.fromTitle || FIRM.signatoryTitle} onChange={(e) => setOpt("fromTitle", e.target.value)} />
+                      <input className={`${boxCls} font-bold`} value={fromName} onChange={(e) => setOv("fromName", e.target.value)} />
+                      <input className={boxCls} value={fromTitle} onChange={(e) => setOv("fromTitle", e.target.value)} />
                     </div>
                   ) : (
                     <>
-                      <p className="font-bold">{opts.fromName || FIRM.signatory}</p>
-                      <p>{opts.fromTitle || FIRM.signatoryTitle}</p>
+                      <p className="font-bold">{fromName}</p>
+                      <p>{fromTitle}</p>
                     </>
                   )}
                 </div>
