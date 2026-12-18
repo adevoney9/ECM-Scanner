@@ -40,6 +40,26 @@ export function PipelineView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.length]);
 
+  // Prices (and the % of 52-week high on each card) refresh on their own when the saved quotes are missing or over 15 minutes old.
+  useEffect(() => {
+    if (!data || data.length === 0) return;
+    const stale = data.some((p) => !p.snapshot || p.snapshot.fiftyTwoWeekHigh === undefined || Date.now() - new Date(p.snapshot.updatedAt).getTime() > 15 * 60_000);
+    if (!stale) return;
+    let cancelled = false;
+    fetchJson<Prospect[]>("/api/prospects/refresh", { method: "POST" })
+      .then((updated) => {
+        if (!cancelled) mutate(() => updated);
+      })
+      .catch(() => {
+        /* the saved prices stay; the Refresh button shows any error */
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Once per page load (and when prospects are added or removed), not after every update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.length]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (data ?? []).filter(
