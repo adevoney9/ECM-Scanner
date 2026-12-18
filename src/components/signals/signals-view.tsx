@@ -8,7 +8,7 @@ import type { SignalKind, SignalRow } from "@/lib/types";
 import { fetchJson, useFetch } from "@/lib/use-fetch";
 import { SIGNALS_SEEN } from "@/lib/use-filing-poll";
 import { PageHeader } from "@/components/ui/card";
-import { HighGauge } from "@/components/ui/high-gauge";
+import { RangeGauge } from "@/components/ui/range-gauge";
 import { ErrorNote, Skeleton } from "@/components/ui/states";
 
 interface SignalsResponse {
@@ -152,7 +152,7 @@ export function SignalsView() {
               <span className="font-semibold">{r.companyName}</span>
               {r.inPipeline && <span className="rounded bg-panel-3 px-1.5 py-0.5 text-[11px] text-muted">In pipeline</span>}
               <span className="ml-auto flex gap-5 text-xs text-muted">
-                <span className="flex items-center gap-1.5">vs 52-wk high <HighGauge price={r.price} high={r.fiftyTwoWeekHigh} compact className="w-16" /></span>
+                <span className="flex items-center gap-1.5">52-wk range <RangeGauge price={r.price} low={r.fiftyTwoWeekLow} high={r.fiftyTwoWeekHigh} compact className="w-16" /></span>
                 <span>Mkt cap <b className="text-text">{fmtMoneyCompact(r.marketCap)}</b></span>
                 <span>Avg daily $ <b className="text-text">{fmtMoneyCompact(r.avgDollarVolume)}</b></span>
                 <span>Today <b className={cn(r.priceChangePct != null && r.priceChangePct >= 0 ? "text-up" : "text-down")}>{r.priceChangePct != null ? fmtPctChange(r.priceChangePct) : "—"}</b></span>

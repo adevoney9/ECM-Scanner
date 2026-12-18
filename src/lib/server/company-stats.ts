@@ -6,6 +6,7 @@ export interface RowStats {
   marketCap: number | null;
   price: number | null;
   fiftyTwoWeekHigh: number | null;
+  fiftyTwoWeekLow: number | null;
   avgVolume: number | null;
   avgDollarVolume: number | null;
   runwayMonths: number | null;
@@ -67,6 +68,7 @@ export async function statsFor(items: { cik: string; ticker: string | null }[]):
       marketCap: q?.marketCap ?? null,
       price: q?.price ?? null,
       fiftyTwoWeekHigh: q?.fiftyTwoWeekHigh ?? null,
+      fiftyTwoWeekLow: q?.fiftyTwoWeekLow ?? null,
       avgVolume: q?.avgVolume ?? null,
       avgDollarVolume: q?.avgVolume != null && q.price != null ? q.avgVolume * q.price : null,
       runwayMonths: r?.runwayMonths ?? null,

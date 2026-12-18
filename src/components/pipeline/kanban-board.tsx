@@ -7,7 +7,7 @@ import { cn, daysSince, fmtMoneyCompact, fmtPctChange, fmtPrice, trendClass } fr
 import { BOARD_STAGES, STAGES, stageIndex } from "@/lib/stages";
 import type { Prospect, StageId } from "@/lib/types";
 import { PriorityBadge } from "@/components/ui/badge";
-import { HighGauge } from "@/components/ui/high-gauge";
+import { RangeGauge } from "@/components/ui/range-gauge";
 
 const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
 
@@ -225,9 +225,9 @@ function ProspectCard({
           <ShelfValue shelf={p.shelf} />
         </div>
       </div>
-      {s?.fiftyTwoWeekHigh != null && s.price != null && (
+      {s?.fiftyTwoWeekHigh != null && s.fiftyTwoWeekLow != null && s.price != null && (
         <div className="mt-2 text-xs">
-          <HighGauge price={s.price} high={s.fiftyTwoWeekHigh} />
+          <RangeGauge price={s.price} low={s.fiftyTwoWeekLow} high={s.fiftyTwoWeekHigh} />
         </div>
       )}
 

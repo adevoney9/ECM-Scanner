@@ -7,6 +7,7 @@ export function toSnapshot(q: QuoteLite): MarketSnapshot {
     changePercent: q.changePercent,
     marketCap: q.marketCap,
     fiftyTwoWeekHigh: q.fiftyTwoWeekHigh,
+    fiftyTwoWeekLow: q.fiftyTwoWeekLow,
     currency: q.currency,
     exchange: q.exchange,
     updatedAt: new Date().toISOString(),

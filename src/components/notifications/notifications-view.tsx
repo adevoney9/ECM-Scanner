@@ -10,7 +10,7 @@ import { getLastPoll, pollNow, useOnFilingsUpdated } from "@/lib/use-filing-poll
 import { fetchJson, useFetch } from "@/lib/use-fetch";
 import { Badge, FormBadge } from "@/components/ui/badge";
 import { Card, PageHeader } from "@/components/ui/card";
-import { HighGauge } from "@/components/ui/high-gauge";
+import { RangeGauge } from "@/components/ui/range-gauge";
 import { Empty, ErrorNote, Skeleton, Spinner } from "@/components/ui/states";
 
 type Family = "S-3" | "F-3" | "424B5";
@@ -277,8 +277,8 @@ function StatCells({ stats }: { stats?: RowStats }) {
       <Cell label="Mkt cap" width="w-20">
         {stats ? (stats.marketCap != null ? fmtMoneyCompact(stats.marketCap) : dash) : "…"}
       </Cell>
-      <Cell label="vs 52-wk high" width="w-20">
-        {stats ? <HighGauge price={stats.price} high={stats.fiftyTwoWeekHigh} compact /> : "…"}
+      <Cell label="52-wk range" width="w-20">
+        {stats ? <RangeGauge price={stats.price} low={stats.fiftyTwoWeekLow} high={stats.fiftyTwoWeekHigh} compact /> : "…"}
       </Cell>
       <Cell label="Avg daily vol" width="w-32">
         {stats ? (

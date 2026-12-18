@@ -4,6 +4,7 @@ import { getFilingEventsByIds } from "@/lib/server/db";
 import { checkFilingForAtm, findAtmStatus, type AtmFinding, type AtmStatus } from "@/lib/server/atm-status";
 import { getCompany } from "@/lib/server/edgar";
 import { handle, UserFacingError } from "@/lib/server/http";
+import { rangePosition } from "@/lib/range";
 import { getQuotes } from "@/lib/server/yahoo";
 import type { EdgarCompany, FilingEvent, QuoteLite } from "@/lib/types";
 
@@ -76,7 +77,7 @@ interface Row {
   filed: string;
   marketCap: number | null;
   price: number | null;
-  pctOfHigh: number | null;
+  rangePosition: number | null;
   shares: number | null;
   cash: number | null;
   cashAsOf: string;
@@ -101,7 +102,7 @@ function toRow(filings: FilingEvent[], co: EdgarCompany | null, q: QuoteLite | u
     filed: filings.map((x) => x.filingDate).sort().at(-1) ?? "",
     marketCap: q?.marketCap ?? null,
     price: q?.price ?? null,
-    pctOfHigh: q?.price != null && q.fiftyTwoWeekHigh ? Math.min(1, q.price / q.fiftyTwoWeekHigh) : null,
+    rangePosition: rangePosition(q?.price, q?.fiftyTwoWeekLow, q?.fiftyTwoWeekHigh),
     shares: m?.sharesOutstanding?.value ?? null,
     cash: m?.cash?.value ?? null,
     cashAsOf: m?.cash?.asOf ?? "",
@@ -127,7 +128,7 @@ function addSheet(wb: ExcelJS.Workbook, name: string, rows: Row[]) {
     { header: "Filed", key: "filed", width: 12 },
     { header: "Market cap", key: "marketCap", width: 16, style: { numFmt: usd } },
     { header: "Price", key: "price", width: 10, style: { numFmt: '"$"#,##0.00' } },
-    { header: "% of 52-wk high", key: "pctOfHigh", width: 16, style: { numFmt: "0%" } },
+    { header: "Position in 52-wk range", key: "rangePosition", width: 22, style: { numFmt: "0%" } },
     { header: "Shares outstanding", key: "shares", width: 19, style: { numFmt: "#,##0" } },
     { header: "Cash & equivalents", key: "cash", width: 19, style: { numFmt: usd } },
     { header: "Cash as of", key: "cashAsOf", width: 12 },

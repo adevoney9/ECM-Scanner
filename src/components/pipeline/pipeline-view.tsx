@@ -43,7 +43,7 @@ export function PipelineView() {
   // Prices (and the % of 52-week high on each card) refresh on their own when the saved quotes are missing or over 15 minutes old.
   useEffect(() => {
     if (!data || data.length === 0) return;
-    const stale = data.some((p) => !p.snapshot || p.snapshot.fiftyTwoWeekHigh === undefined || Date.now() - new Date(p.snapshot.updatedAt).getTime() > 15 * 60_000);
+    const stale = data.some((p) => !p.snapshot || p.snapshot.fiftyTwoWeekLow === undefined || Date.now() - new Date(p.snapshot.updatedAt).getTime() > 15 * 60_000);
     if (!stale) return;
     let cancelled = false;
     fetchJson<Prospect[]>("/api/prospects/refresh", { method: "POST" })

@@ -220,6 +220,7 @@ async function computeSignals(): Promise<SignalsResult> {
       priceChangePct: q?.changePercent ?? null,
       price: q?.price ?? null,
       fiftyTwoWeekHigh: q?.fiftyTwoWeekHigh ?? null,
+      fiftyTwoWeekLow: q?.fiftyTwoWeekLow ?? null,
       marketCap: q?.marketCap ?? null,
       avgDollarVolume: q?.avgVolume != null && q.price != null ? q.avgVolume * q.price : null,
       inPipeline: inPipeline.has(s.cik),
