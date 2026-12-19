@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { Client, InValue } from "@libsql/client";
 import type { AnalysisResult } from "@/lib/analysis-schema";
-import type { CompanySignals, ProspectShelf, ActivityEntry, Contact, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
+import type { CompanySignals, EnrichedCompany, EnrichListSummary, EnrichRowView, ProspectShelf, ActivityEntry, Contact, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
 import { UserFacingError } from "./http";
 
 /**
@@ -152,6 +152,27 @@ const MIGRATIONS: string[] = [
     first_seen_at TEXT NOT NULL,
     seen          INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (cik, kind)
+  );
+  `,
+  `
+  CREATE TABLE enrich_lists (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    file_name    TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    col          INTEGER NOT NULL,
+    headers      TEXT NOT NULL,     -- JSON string[] (the uploaded sheet's headers)
+    created_at   TEXT NOT NULL,
+    refreshed_at TEXT
+  );
+  CREATE TABLE enrich_rows (
+    list_id TEXT NOT NULL,
+    idx     INTEGER NOT NULL,
+    orig    TEXT NOT NULL,          -- JSON of the uploaded row
+    status  TEXT NOT NULL DEFAULT 'pending',
+    miss    TEXT,
+    data    TEXT,                   -- JSON EnrichedCompany
+    PRIMARY KEY (list_id, idx)
   );
   `,
 ];
@@ -769,4 +790,139 @@ export async function syncSignalAlerts(active: { cik: string; kind: string }[]):
 
 export async function markSignalAlertsSeen(): Promise<void> {
   await run("UPDATE signal_alerts SET seen = 1 WHERE seen = 0");
+}
+
+// ---------- Upload & Enrich lists ----------
+
+export interface EnrichListRecord {
+  id: string;
+  name: string;
+  fileName: string;
+  kind: "ticker" | "name" | "cik";
+  column: number;
+  headers: string[];
+  createdAt: string;
+}
+
+/** "List 1", "List 2"…: one more than the highest numbered list name in use, so deleting a list never reuses a number. */
+async function nextListName(): Promise<string> {
+  const names = (await all("SELECT name FROM enrich_lists")).map((r) => String(r.name));
+  const highest = names.reduce((max, n) => Math.max(max, Number(n.match(/^List (\d+)$/)?.[1] ?? 0)), 0);
+  return `List ${highest + 1}`;
+}
+
+export async function createEnrichList(input: {
+  name?: string;
+  fileName: string;
+  kind: "ticker" | "name" | "cik";
+  column: number;
+  headers: string[];
+  rows: unknown[][];
+}): Promise<string> {
+  const id = newId();
+  const now = new Date().toISOString();
+  await run("INSERT INTO enrich_lists (id, name, file_name, kind, col, headers, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [
+    id,
+    input.name?.trim() || (await nextListName()),
+    input.fileName,
+    input.kind,
+    input.column,
+    JSON.stringify(input.headers),
+    now,
+  ]);
+  const rows = input.rows.map((r, i) => ({
+    sql: "INSERT INTO enrich_rows (list_id, idx, orig) VALUES (?, ?, ?)",
+    args: [id, i, JSON.stringify(r.map((c) => (c instanceof Date ? c.toISOString().slice(0, 10) : c)))] as InValue[],
+  }));
+  for (let i = 0; i < rows.length; i += 200) await batch(rows.slice(i, i + 200));
+  return id;
+}
+
+export async function listEnrichLists(): Promise<EnrichListSummary[]> {
+  const rows = await all(
+    `SELECT l.id, l.name, l.file_name, l.created_at, l.refreshed_at,
+            COUNT(r.idx) AS total,
+            COALESCE(SUM(CASE WHEN r.status <> 'pending' THEN 1 ELSE 0 END), 0) AS done,
+            COALESCE(SUM(CASE WHEN r.data IS NOT NULL THEN 1 ELSE 0 END), 0) AS matched
+       FROM enrich_lists l LEFT JOIN enrich_rows r ON r.list_id = l.id
+      GROUP BY l.id ORDER BY l.created_at DESC`,
+  );
+  return rows.map((r) => ({
+    id: String(r.id),
+    name: String(r.name),
+    fileName: String(r.file_name),
+    createdAt: String(r.created_at),
+    refreshedAt: (r.refreshed_at as string | null) ?? null,
+    total: Number(r.total),
+    done: Number(r.done),
+    matched: Number(r.matched),
+  }));
+}
+
+export async function getEnrichList(id: string): Promise<EnrichListRecord | null> {
+  const r = await one("SELECT * FROM enrich_lists WHERE id = ?", [id]);
+  if (!r) return null;
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    fileName: String(r.file_name),
+    kind: r.kind as EnrichListRecord["kind"],
+    column: Number(r.col),
+    headers: parseJson<string[]>(r.headers, []),
+    createdAt: String(r.created_at),
+  };
+}
+
+/** Every row of a list, in upload order. `orig` is the uploaded row (used for the Excel download). */
+export async function getEnrichRows(listId: string, column: number): Promise<(EnrichRowView & { orig: unknown[] })[]> {
+  const rows = await all("SELECT idx, orig, status, miss, data FROM enrich_rows WHERE list_id = ? ORDER BY idx", [listId]);
+  return rows.map((r) => {
+    const orig = parseJson<unknown[]>(r.orig, []);
+    return {
+      idx: Number(r.idx),
+      orig,
+      value: String(orig[column] ?? ""),
+      status: r.status as EnrichRowView["status"],
+      miss: (r.miss as string | null) ?? null,
+      data: parseJson<EnrichedCompany | null>(r.data, null),
+    };
+  });
+}
+
+export async function pendingEnrichRows(listId: string, limit: number): Promise<{ idx: number; orig: unknown[] }[]> {
+  const rows = await all("SELECT idx, orig FROM enrich_rows WHERE list_id = ? AND status = 'pending' ORDER BY idx LIMIT ?", [listId, limit]);
+  return rows.map((r) => ({ idx: Number(r.idx), orig: parseJson<unknown[]>(r.orig, []) }));
+}
+
+export async function countPendingEnrichRows(listId: string): Promise<number> {
+  return Number((await one("SELECT COUNT(*) AS n FROM enrich_rows WHERE list_id = ? AND status = 'pending'", [listId]))?.n ?? 0);
+}
+
+export async function saveEnrichRows(
+  listId: string,
+  results: { idx: number; status: "done" | "error"; miss: string | null; data: EnrichedCompany | null }[],
+): Promise<void> {
+  await batch(
+    results.map((r) => ({
+      sql: "UPDATE enrich_rows SET status = ?, miss = ?, data = COALESCE(?, data) WHERE list_id = ? AND idx = ?",
+      args: [r.status, r.miss, r.data ? JSON.stringify(r.data) : null, listId, r.idx],
+    })),
+  );
+}
+
+/** Queues every row to be looked up again (the old values stay visible until each row is replaced). */
+export async function resetEnrichList(id: string): Promise<void> {
+  await batch([
+    { sql: "UPDATE enrich_rows SET status = 'pending' WHERE list_id = ?", args: [id] },
+    { sql: "UPDATE enrich_lists SET refreshed_at = ? WHERE id = ?", args: [new Date().toISOString(), id] },
+  ]);
+}
+
+export async function renameEnrichList(id: string, name: string): Promise<boolean> {
+  return (await run("UPDATE enrich_lists SET name = ? WHERE id = ?", [name.trim(), id])) > 0;
+}
+
+export async function deleteEnrichList(id: string): Promise<boolean> {
+  await run("DELETE FROM enrich_rows WHERE list_id = ?", [id]);
+  return (await run("DELETE FROM enrich_lists WHERE id = ?", [id])) > 0;
 }

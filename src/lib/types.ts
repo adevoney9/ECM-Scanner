@@ -399,6 +399,57 @@ export interface SignalRow extends CompanySignals {
 
 // ---------- Contacts ----------
 
+// ---------- Upload & Enrich lists ----------
+
+/** Everything looked up for one company in an uploaded list (market data from Yahoo, financials from SEC EDGAR). */
+export interface EnrichedCompany {
+  cik: string;
+  ticker: string | null;
+  name: string;
+  /** How the spreadsheet cell was matched: "Ticker", "Name (exact)", "Name (approximate, please verify)", "CIK". */
+  how: string;
+  industry: string;
+  exchange: string;
+  price: number | null;
+  fiftyTwoWeekLow: number | null;
+  fiftyTwoWeekHigh: number | null;
+  marketCap: number | null;
+  shares: number | null;
+  /** Public float in dollars from the latest 10-K cover page. */
+  publicFloat: number | null;
+  cash: number | null;
+  cashAsOf: string;
+  quarterlyBurn: number | null;
+  runwayMonths: number | null;
+  cashFlowPositive: boolean;
+  avgVolume: number | null;
+  avgDollarVolume: number | null;
+  /** When the market data was pulled. */
+  asOf: string;
+}
+
+export interface EnrichListSummary {
+  id: string;
+  name: string;
+  fileName: string;
+  createdAt: string;
+  refreshedAt: string | null;
+  total: number;
+  /** Rows finished (matched or not). */
+  done: number;
+  matched: number;
+}
+
+export interface EnrichRowView {
+  idx: number;
+  /** What the spreadsheet cell said. */
+  value: string;
+  status: "pending" | "done" | "error";
+  /** Why a row wasn't matched, when it wasn't. */
+  miss: string | null;
+  data: EnrichedCompany | null;
+}
+
 /** A person or contact point found in an SEC filing; every one carries the filing it came from. */
 export interface ContactSuggestion {
   kind: "insider" | "ir";

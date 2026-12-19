@@ -269,11 +269,16 @@ function FamilySection({
 }
 
 /** Market cap, average daily volume and cash runway, shown in the empty space of each row. */
-function StatCells({ stats }: { stats?: RowStats }) {
+export function StatCells({ stats, showPrice }: { stats?: RowStats; showPrice?: boolean }) {
   const dash = <span className="text-faint">—</span>;
   const runway = stats?.runwayMonths;
   return (
     <div className="hidden shrink-0 items-center gap-5 text-right text-xs lg:flex">
+      {showPrice && (
+        <Cell label="Price" width="w-16">
+          {stats ? (stats.price != null ? `$${fmtNumber(stats.price, stats.price < 1 ? 4 : 2)}` : dash) : "…"}
+        </Cell>
+      )}
       <Cell label="Mkt cap" width="w-20">
         {stats ? (stats.marketCap != null ? fmtMoneyCompact(stats.marketCap) : dash) : "…"}
       </Cell>
@@ -310,7 +315,7 @@ function StatCells({ stats }: { stats?: RowStats }) {
   );
 }
 
-function Cell({ label, width, children }: { label: string; width: string; children: React.ReactNode }) {
+export function Cell({ label, width, children }: { label: string; width: string; children: React.ReactNode }) {
   return (
     <div className={width}>
       <div className="text-[10px] tracking-wide text-faint uppercase">{label}</div>

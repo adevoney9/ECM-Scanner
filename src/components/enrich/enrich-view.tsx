@@ -1,9 +1,17 @@
 "use client";
 
-import { useState } from "react";
-import { Download, FileSpreadsheet, Upload } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FileSpreadsheet, ListPlus, Pencil, RefreshCw, Trash2, Upload } from "lucide-react";
+import { cn, fmtDate, fmtMoneyCompact } from "@/lib/format";
+import { rangePosition } from "@/lib/range";
+import type { RowStats } from "@/lib/server/company-stats";
+import type { EnrichListSummary, EnrichRowView } from "@/lib/types";
+import { fetchJson, useFetch } from "@/lib/use-fetch";
+import { Badge } from "@/components/ui/badge";
 import { Card, PageHeader } from "@/components/ui/card";
-import { ErrorNote, Spinner } from "@/components/ui/states";
+import { ErrorNote, Skeleton, Spinner } from "@/components/ui/states";
+import { StatCells } from "@/components/notifications/notifications-view";
 
 type Kind = "ticker" | "name" | "cik";
 interface Preview {
@@ -13,6 +21,10 @@ interface Preview {
   sample: string[][];
   guess: { column: number; kind: Kind } | null;
 }
+interface Detail {
+  list: EnrichListSummary;
+  rows: EnrichRowView[];
+}
 
 async function errorOf(res: Response): Promise<string> {
   const body = await res.json().catch(() => null);
@@ -20,18 +32,23 @@ async function errorOf(res: Response): Promise<string> {
 }
 
 export function EnrichView() {
+  const lists = useFetch<EnrichListSummary[]>("/api/enrich/lists");
+  const [selected, setSelected] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [column, setColumn] = useState(0);
   const [kind, setKind] = useState<Kind>("ticker");
-  const [busy, setBusy] = useState<"preview" | "enrich" | "import" | null>(null);
+  const [listName, setListName] = useState("");
+  const [busy, setBusy] = useState<"preview" | "create" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<string | null>(null);
+
+  const all = lists.data ?? [];
+  // Open the newest list by default.
+  const current = selected && all.some((l) => l.id === selected) ? selected : (all[0]?.id ?? null);
 
   async function choose(f: File | null) {
     setFile(f);
     setPreview(null);
-    setResult(null);
     setError(null);
     if (!f) return;
     setBusy("preview");
@@ -51,49 +68,24 @@ export function EnrichView() {
     }
   }
 
-  async function enrich() {
+  async function create() {
     if (!file) return;
-    setBusy("enrich");
+    setBusy("create");
     setError(null);
-    setResult(null);
     try {
       const body = new FormData();
       body.set("file", file);
       body.set("column", String(column));
       body.set("kind", kind);
-      const res = await fetch("/api/enrich", { method: "POST", body });
+      if (listName.trim()) body.set("name", listName.trim());
+      const res = await fetch("/api/enrich/lists", { method: "POST", body });
       if (!res.ok) throw new Error(await errorOf(res));
-      const matched = res.headers.get("X-Matched");
-      const total = res.headers.get("X-Total");
-      const url = URL.createObjectURL(await res.blob());
-      const a = Object.assign(document.createElement("a"), { href: url, download: file.name.replace(/\.(xlsx|csv)$/i, "") + "-enriched.xlsx" });
-      a.click();
-      URL.revokeObjectURL(url);
-      setResult(`Done: matched ${matched} of ${total} rows. The file has been downloaded; unmatched rows are marked in red.`);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function importToPipeline() {
-    if (!file) return;
-    setBusy("import");
-    setError(null);
-    setResult(null);
-    try {
-      const body = new FormData();
-      body.set("file", file);
-      body.set("column", String(column));
-      body.set("kind", kind);
-      const res = await fetch("/api/prospects/import", { method: "POST", body });
-      if (!res.ok) throw new Error(await errorOf(res));
-      const r = (await res.json()) as { added: string[]; existing: string[]; failed: { value: string; reason: string }[] };
-      const parts = [`Added ${r.added.length} to the pipeline (Sourced)`];
-      if (r.existing.length) parts.push(`${r.existing.length} already there`);
-      if (r.failed.length) parts.push(`${r.failed.length} not matched: ${r.failed.map((f) => `${f.value || "blank"} (${f.reason})`).join("; ")}`);
-      setResult(parts.join(" · "));
+      const created = (await res.json()) as EnrichListSummary;
+      setFile(null);
+      setPreview(null);
+      setListName("");
+      setSelected(created.id);
+      lists.reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -104,95 +96,376 @@ export function EnrichView() {
   const tooMany = preview ? preview.rowCount > preview.maxRows : false;
 
   return (
-    <div className="mx-auto max-w-[1000px] space-y-5 p-6 lg:p-8">
+    <div className="mx-auto max-w-[1200px] space-y-5 p-6 lg:p-8">
       <PageHeader
         title="Upload & Enrich"
-        subtitle="Upload a spreadsheet of companies (for example, last year's S-3 filers) and get it back with market cap, cash, runway, shares and volume added"
+        subtitle="Upload a spreadsheet of companies and get a list with price, 52-week range, market cap, volume and runway. Each upload becomes its own saved list; an Excel file is made only when you ask for it"
       />
 
-      <Card title="1. Upload your spreadsheet" subtitle="An .xlsx or .csv file with a header row and one company per row. Up to 250 rows.">
-        <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed border-line-strong p-8 text-center hover:bg-panel-2">
+      <Card title="New list" subtitle={`An .xlsx or .csv file with a header row and one company per row. Up to ${preview?.maxRows ?? 2000} companies per list.`}>
+        <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed border-line-strong p-6 text-center hover:bg-panel-2">
           <Upload className="size-6 text-muted" />
           <span className="text-sm font-semibold">{file ? file.name : "Choose a file"}</span>
-          <span className="text-xs text-faint">It&apos;s read once to build your results and isn&apos;t stored.</span>
+          <span className="text-xs text-faint">The companies are saved as a list you can come back to; the file itself isn&apos;t kept.</span>
           <input type="file" accept=".xlsx,.csv" className="sr-only" onChange={(e) => choose(e.target.files?.[0] ?? null)} />
         </label>
         {busy === "preview" && <p className="mt-3 flex items-center gap-2 text-sm text-muted"><Spinner /> Reading file…</p>}
-      </Card>
 
-      {preview && (
-        <Card title="2. Which column has the companies?" subtitle={`${preview.rowCount} rows found`}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-sm">
-              <span className="mb-1 block font-semibold">Column</span>
-              <select className="input" value={column} onChange={(e) => setColumn(Number(e.target.value))}>
-                {preview.headers.map((h, i) => (
-                  <option key={i} value={i}>{h}</option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block font-semibold">It contains</span>
-              <select className="input" value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
-                <option value="ticker">Ticker symbols (most accurate)</option>
-                <option value="name">Company names</option>
-                <option value="cik">SEC CIK numbers</option>
-              </select>
-            </label>
-          </div>
-          {!preview.guess && <p className="mt-2 text-xs text-warn">I couldn&apos;t tell which column it is, so check the choice above.</p>}
-
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-line text-faint">
+        {preview && (
+          <div className="mt-4 space-y-4">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="block text-sm">
+                <span className="mb-1 block font-semibold">Column with the companies</span>
+                <select className="input" value={column} onChange={(e) => setColumn(Number(e.target.value))}>
                   {preview.headers.map((h, i) => (
-                    <th key={i} className={`px-2 py-1 ${i === column ? "text-info" : ""}`}>{h}</th>
+                    <option key={i} value={i}>{h}</option>
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                {preview.sample.map((r, ri) => (
-                  <tr key={ri} className="border-b border-line/50">
-                    {r.map((c, i) => (
-                      <td key={i} className={`px-2 py-1 whitespace-nowrap ${i === column ? "font-semibold text-info" : "text-muted"}`}>{c}</td>
+                </select>
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block font-semibold">It contains</span>
+                <select className="input" value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+                  <option value="ticker">Ticker symbols (most accurate)</option>
+                  <option value="name">Company names</option>
+                  <option value="cik">SEC CIK numbers</option>
+                </select>
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block font-semibold">List name (optional)</span>
+                <input className="input" placeholder="Next: automatic (List 1, List 2…)" value={listName} onChange={(e) => setListName(e.target.value)} maxLength={80} />
+              </label>
+            </div>
+            {!preview.guess && <p className="text-xs text-warn">I couldn&apos;t tell which column it is, so check the choice above.</p>}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-line text-faint">
+                    {preview.headers.map((h, i) => (
+                      <th key={i} className={`px-2 py-1 ${i === column ? "text-info" : ""}`}>{h}</th>
                     ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {preview.sample.map((r, ri) => (
+                    <tr key={ri} className="border-b border-line/50">
+                      {r.map((c, i) => (
+                        <td key={i} className={`px-2 py-1 whitespace-nowrap ${i === column ? "font-semibold text-info" : "text-muted"}`}>{c}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {tooMany && <ErrorNote error={`This sheet has ${preview.rowCount} rows; the limit is ${preview.maxRows} per list. Split it and upload in parts.`} />}
+            <button className="btn btn-primary" onClick={create} disabled={busy !== null || tooMany}>
+              {busy === "create" ? <Spinner /> : <ListPlus className="size-4" />}
+              {busy === "create" ? "Creating…" : `Create list from ${preview.rowCount} companies`}
+            </button>
           </div>
-
-          {tooMany && <ErrorNote className="mt-3" error={`This sheet has ${preview.rowCount} rows; the limit is ${preview.maxRows}. Split it and upload in parts.`} />}
-        </Card>
-      )}
-
-      {preview && (
-        <Card title="3. Enrich">
-          <p className="mb-3 text-sm text-muted">
-            Adds industry, exchange, price, market cap, shares outstanding, public float, cash &amp; equivalents, quarterly burn, cash runway and average daily
-            volume (shares and dollars) to the right of your columns. Your original columns stay exactly as they were.
-          </p>
-          <button className="btn btn-primary" onClick={enrich} disabled={busy !== null || tooMany}>
-            {busy === "enrich" ? <Spinner /> : <FileSpreadsheet className="size-4" />}
-            {busy === "enrich" ? "Looking up companies…" : "Enrich and download"}
-          </button>
-          <button className="btn ml-2" onClick={importToPipeline} disabled={busy !== null || tooMany}>
-            {busy === "import" ? <Spinner /> : <Upload className="size-4" />}
-            {busy === "import" ? "Adding…" : "Add these companies to the pipeline"}
-          </button>
-          {busy === "enrich" && (
-            <p className="mt-2 text-sm text-muted">
-              About one second per company, so a 100-row sheet takes under two minutes. Keep this page open.
-            </p>
-          )}
-          {result && (
-            <p className="mt-3 flex items-center gap-2 text-sm text-up"><Download className="size-4" /> {result}</p>
-          )}
-        </Card>
-      )}
+        )}
+      </Card>
 
       {error && <ErrorNote error={error} />}
+      {lists.error && <ErrorNote error={lists.error} />}
+      {!lists.data && !lists.error && <Skeleton className="h-40" />}
+
+      {all.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {all.map((l) => (
+            <button
+              key={l.id}
+              onClick={() => setSelected(l.id)}
+              className={cn(
+                "rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                l.id === current ? "border-info bg-info/15 text-info" : "border-line text-muted hover:bg-panel-2",
+              )}
+            >
+              {l.name} <span className="ml-1 text-faint">{l.total}</span>
+              {l.done < l.total && <span className="ml-1 text-warn">· {l.done}/{l.total}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {current && (
+        <ListPanel
+          key={current}
+          id={current}
+          onChanged={() => lists.reload()}
+          onDeleted={() => {
+            setSelected(null);
+            lists.reload();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+type SortKey = "order" | "marketCap" | "range" | "runway" | "dollarVolume";
+const SORTS: { key: SortKey; label: string }[] = [
+  { key: "order", label: "Uploaded order" },
+  { key: "marketCap", label: "Market cap (largest)" },
+  { key: "range", label: "Position in 52-wk range (highest)" },
+  { key: "runway", label: "Cash runway (shortest)" },
+  { key: "dollarVolume", label: "Avg daily $ volume (largest)" },
+];
+
+function statsOf(d: NonNullable<EnrichRowView["data"]>): RowStats {
+  return {
+    marketCap: d.marketCap,
+    price: d.price,
+    fiftyTwoWeekHigh: d.fiftyTwoWeekHigh,
+    fiftyTwoWeekLow: d.fiftyTwoWeekLow,
+    avgVolume: d.avgVolume,
+    avgDollarVolume: d.avgDollarVolume,
+    runwayMonths: d.runwayMonths,
+    cashFlowPositive: d.cashFlowPositive,
+    runwayLoaded: true,
+  };
+}
+
+function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => void; onDeleted: () => void }) {
+  const detail = useFetch<Detail>(`/api/enrich/lists/${id}`);
+  const [run, setRun] = useState(0); // bump to (re)start the lookup loop
+  const [looking, setLooking] = useState(false);
+  const [sort, setSort] = useState<SortKey>("order");
+  const [showMisses, setShowMisses] = useState(true);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [working, setWorking] = useState<"export" | "pipeline" | "refresh" | null>(null);
+  const autoStarted = useRef(false);
+
+  const rows = detail.data?.rows;
+  const hasPending = rows?.some((r) => r.status === "pending") ?? false;
+
+  // A list that still has unfinished companies (just created, or the page was closed part-way) keeps going by itself.
+  useEffect(() => {
+    if (!hasPending || autoStarted.current) return;
+    autoStarted.current = true;
+    const t = setTimeout(() => setRun((n) => n + 1), 0);
+    return () => clearTimeout(t);
+  }, [hasPending]);
+
+  // Look up a few companies at a time until none are pending, refreshing the list as each batch lands.
+  useEffect(() => {
+    if (run === 0) return;
+    let cancelled = false;
+    (async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      setLooking(true);
+      try {
+        let pending = 1;
+        while (pending > 0 && !cancelled) {
+          pending = (await fetchJson<{ pending: number }>(`/api/enrich/lists/${id}/process`, { method: "POST" })).pending;
+          if (!cancelled) detail.reload();
+        }
+        if (!cancelled) onChanged();
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (!cancelled) setLooking(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // `detail.reload` and `onChanged` are stable enough; this must only restart when `run` changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run, id]);
+
+  const view = useMemo(() => {
+    const list = (rows ?? []).filter((r) => showMisses || r.data);
+    if (sort === "order") return list;
+    const keyOf = (r: EnrichRowView): number | null => {
+      const d = r.data;
+      if (!d) return null;
+      if (sort === "marketCap") return d.marketCap;
+      if (sort === "dollarVolume") return d.avgDollarVolume;
+      if (sort === "range") return rangePosition(d.price, d.fiftyTwoWeekLow, d.fiftyTwoWeekHigh);
+      return d.cashFlowPositive ? Number.POSITIVE_INFINITY : d.runwayMonths;
+    };
+    const ascending = sort === "runway";
+    return [...list].sort((a, b) => {
+      const x = keyOf(a);
+      const y = keyOf(b);
+      if (x == null && y == null) return a.idx - b.idx;
+      if (x == null) return 1; // companies without the figure go last
+      if (y == null) return -1;
+      return ascending ? x - y : y - x;
+    });
+  }, [rows, sort, showMisses]);
+
+  async function download() {
+    setWorking("export");
+    setError(null);
+    try {
+      const res = await fetch(`/api/enrich/lists/${id}/export`);
+      if (!res.ok) throw new Error(await errorOf(res));
+      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "enriched.xlsx";
+      const url = URL.createObjectURL(await res.blob());
+      Object.assign(document.createElement("a"), { href: url, download: name }).click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWorking(null);
+    }
+  }
+
+  async function toPipeline() {
+    setWorking("pipeline");
+    setError(null);
+    setMessage(null);
+    try {
+      const r = await fetchJson<{ added: string[]; existing: string[]; failed: { value: string; reason: string }[] }>(`/api/enrich/lists/${id}/pipeline`, { method: "POST" });
+      const parts = [`Added ${r.added.length} to the pipeline (Sourced)`];
+      if (r.existing.length) parts.push(`${r.existing.length} already there`);
+      if (r.failed.length) parts.push(`${r.failed.length} not matched`);
+      setMessage(parts.join(" · "));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWorking(null);
+    }
+  }
+
+  async function refresh() {
+    setWorking("refresh");
+    setError(null);
+    try {
+      await fetchJson(`/api/enrich/lists/${id}/refresh`, { method: "POST" });
+      detail.reload();
+      setRun((n) => n + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWorking(null);
+    }
+  }
+
+  async function rename(current: string) {
+    const name = window.prompt("List name", current)?.trim();
+    if (!name || name === current) return;
+    try {
+      await fetchJson(`/api/enrich/lists/${id}`, { method: "PATCH", body: JSON.stringify({ name }) });
+      detail.reload();
+      onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function remove(name: string) {
+    if (!window.confirm(`Delete ${name}? The companies and their data in this list are removed (the pipeline isn't affected).`)) return;
+    try {
+      await fetchJson(`/api/enrich/lists/${id}`, { method: "DELETE" });
+      onDeleted();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  if (detail.error && !detail.data) return <ErrorNote error={detail.error} />;
+  if (!detail.data) return <Skeleton className="h-64" />;
+
+  const { list } = detail.data;
+  const doneCount = detail.data.rows.filter((r) => r.status !== "pending").length;
+  const unmatched = detail.data.rows.filter((r) => r.status !== "pending" && !r.data).length;
+  const asOf = detail.data.rows.map((r) => r.data?.asOf).filter(Boolean).sort().at(-1);
+
+  return (
+    <Card
+      title={
+        <span className="flex items-center gap-2">
+          {list.name}
+          <button className="btn btn-ghost h-6! px-1!" onClick={() => rename(list.name)} aria-label="Rename list"><Pencil className="size-3.5" /></button>
+        </span>
+      }
+      subtitle={`${list.fileName} · created ${fmtDate(list.createdAt)} · ${list.matched} of ${list.total} matched${asOf ? ` · data as of ${new Date(asOf).toLocaleString()}` : ""}`}
+      action={
+        <>
+          <button className="btn btn-secondary btn-sm" onClick={download} disabled={working !== null} title="Build an Excel file of this list">
+            {working === "export" ? <Spinner /> : <FileSpreadsheet className="size-4" />} Download Excel
+          </button>
+          <button className="btn btn-secondary btn-sm" onClick={toPipeline} disabled={working !== null || looking}>
+            {working === "pipeline" ? <Spinner /> : <Upload className="size-4" />} Add to pipeline
+          </button>
+          <button className="btn btn-ghost btn-sm" onClick={refresh} disabled={working !== null || looking} title="Look every company up again with current prices">
+            {working === "refresh" ? <Spinner /> : <RefreshCw className="size-4" />} Refresh
+          </button>
+          <button className="btn btn-ghost btn-sm" onClick={() => remove(list.name)} aria-label="Delete list"><Trash2 className="size-4" /></button>
+        </>
+      }
+    >
+      {looking && (
+        <p className="mb-3 flex items-center gap-2 text-sm text-muted">
+          <Spinner /> Looking up companies… {doneCount} of {list.total} done. Results appear as they come in; keep this page open (it carries on where it left off if you close it).
+        </p>
+      )}
+      {!looking && hasPending && (
+        <p className="mb-3 text-sm text-warn">
+          {list.total - doneCount} companies still to look up.{" "}
+          <button className="underline" onClick={() => setRun((n) => n + 1)}>Continue</button>
+        </p>
+      )}
+      {message && <p className="mb-3 text-sm text-up">{message}</p>}
+      {error && <ErrorNote error={error} className="mb-3" />}
+
+      <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-muted">
+        <label className="flex items-center gap-1.5">
+          Sort by
+          <select className="input w-60 py-1 text-xs" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+            {SORTS.map((s) => (
+              <option key={s.key} value={s.key}>{s.label}</option>
+            ))}
+          </select>
+        </label>
+        {unmatched > 0 && (
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={showMisses} onChange={(e) => setShowMisses(e.target.checked)} />
+            Show {unmatched} not matched
+          </label>
+        )}
+      </div>
+
+      <ul className="max-h-[640px] divide-y divide-line overflow-y-auto">
+        {view.map((r) => (
+          <li key={r.idx} className="flex items-center gap-3 py-2 text-sm">
+            {r.data ? (
+              <>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    {r.data.ticker ? (
+                      <Link href={`/companies/${encodeURIComponent(r.data.ticker)}`} className="font-mono font-semibold hover:text-info">
+                        {r.data.ticker}
+                      </Link>
+                    ) : null}
+                    <span className="truncate" title={r.data.name}>{r.data.name || r.value}</span>
+                    {/approximate/i.test(r.data.how) && <Badge tone="warn">check match</Badge>}
+                  </div>
+                  <p className="truncate text-xs text-faint">
+                    {[r.data.industry, r.data.exchange, r.value && r.value.toUpperCase() !== (r.data.ticker ?? "").toUpperCase() ? `from “${r.value}”` : ""].filter(Boolean).join(" · ")}
+                    {r.data.cash != null && ` · cash ${fmtMoneyCompact(r.data.cash)}`}
+                  </p>
+                </div>
+                <StatCells stats={statsOf(r.data)} showPrice />
+              </>
+            ) : r.status === "pending" ? (
+              <div className="flex items-center gap-2 text-xs text-faint"><Spinner /> {r.value || "(blank)"} · waiting to be looked up</div>
+            ) : (
+              <div className="min-w-0 flex-1 text-xs">
+                <span className="font-semibold text-down">{r.value || "(blank)"}</span>
+                <span className="text-faint"> · not matched: {r.miss ?? "unknown"}</span>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {view.length === 0 && <p className="py-6 text-center text-sm text-muted">Nothing to show.</p>}
+    </Card>
   );
 }
