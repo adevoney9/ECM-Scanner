@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, Pencil, Printer, RefreshCw, Save, SlidersHorizontal } from "lucide-react";
+import { downloadReportDocx } from "@/lib/download-docx";
+import { ArrowLeft, FileDown, Pencil, Printer, RefreshCw, Save, SlidersHorizontal } from "lucide-react";
 import { FIRM } from "@/lib/firm";
-import { fmtCompact, fmtDate, fmtMoneyCompact, fmtNumber } from "@/lib/format";
+import { fmtDate, fmtNumber } from "@/lib/format";
+import { letterTexts, longDate, money, num, salutation, stripCredentials } from "@/lib/report-letter";
 import { DEFAULT_OPTIONS, THEMES, type ReportOptions } from "@/lib/report-options";
 import { isLetter, type LetterNarrative } from "@/lib/report-schema";
 import type { Report } from "@/lib/types";
@@ -16,20 +18,6 @@ import { IncludeFields, LookFields, RecipientFields, type SetOption } from "./op
 const NAVY = "var(--brand)";
 const GOLD = "var(--accent)";
 const DASH = "—";
-const money = (n: number | null | undefined) => (n == null ? DASH : fmtMoneyCompact(n));
-const num = (n: number | null | undefined) => (n == null ? DASH : fmtCompact(n));
-const price = (n: number) => `$${fmtNumber(n, n < 1 ? 4 : 2)}`;
-const stripCredentials = (name: string) =>
-  name.replace(/,?\s+(M\.?D\.?|Ph\.?D\.?|J\.?D\.?|M\.?B\.?A\.?|C\.?P\.?A\.?|Esq\.?)(?=[\s,]|$)/gi, "").trim();
-/** "Dr. Victor Perlroth M.D." → "Dr. Perlroth"; no honorific → the full name (we can't guess Mr./Ms.). */
-function salutation(name: string): string {
-  const clean = stripCredentials(name);
-  const m = clean.match(/^(Dr|Mr|Ms|Mrs|Prof)\.?\s+(.+)$/i);
-  if (!m) return clean;
-  const last = m[2].trim().split(/\s+/).pop()!;
-  return `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()}. ${last}`;
-}
-const longDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
 
 export function ReportView({ id }: { id: string }) {
   const { data: report, error } = useFetch<Report>(`/api/reports/${id}`);
@@ -49,6 +37,7 @@ function LetterView({ id, report }: { id: string; report: Report }) {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [wordBusy, setWordBusy] = useState(false);
 
   // Reset if the report is reloaded with different saved content.
   useEffect(() => {
@@ -85,31 +74,27 @@ function LetterView({ id, report }: { id: string; report: Report }) {
     }
   }
 
+  async function downloadWord() {
+    setWordBusy(true);
+    setSaveError(null);
+    try {
+      await downloadReportDocx(id, { narrative: n, options: opts });
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWordBusy(false);
+    }
+  }
+
   const show = (k: string) => !opts.hide.includes(k);
   const theme = THEMES[opts.theme];
   const compact = opts.density === "compact";
   let sectionNo = 0;
 
-  // Hand edits on the page (saved in n.custom) win, even when emptied; otherwise the Display-panel value, then Yahoo's guess.
-  const recipientName = n.custom?.recipientName ?? (opts.recipientName || d.recipient?.name || "");
-  const recipientTitle = n.custom?.recipientTitle ?? (opts.recipientTitle || d.recipient?.title || "");
-  const addressText = n.custom?.recipientAddress ?? (opts.recipientAddress.trim() ? opts.recipientAddress : (d.recipient?.addressLines ?? []).join("\n"));
-  const addressLines = addressText.split("\n").filter((l) => l.trim());
-  const fromName = n.custom?.fromName ?? (opts.fromName || FIRM.signatory);
-  const fromTitle = n.custom?.fromTitle ?? (opts.fromTitle || FIRM.signatoryTitle);
-  const m = d.market;
-
-  const priceBits = [
-    m.price != null ? `Trading around **${price(m.price)}**` : null,
-    m.marketCap != null ? `with a market capitalization of **${money(m.marketCap)}**` : null,
-    m.fiftyTwoWeekLow != null && m.fiftyTwoWeekHigh != null ? `and a 52-week range of **${price(m.fiftyTwoWeekLow)} – ${price(m.fiftyTwoWeekHigh)}**` : null,
-  ].filter(Boolean);
-  const volumeBit =
-    m.avgDailyVolume != null
-      ? `Average daily volume stands at **${num(m.avgDailyVolume)} shares**${m.avgDailyDollarVolume != null ? ` (about ${money(m.avgDailyDollarVolume)} per day)` : ""}${
-          m.dailyTurnoverPct != null ? `, or ${fmtNumber(m.dailyTurnoverPct, 2)}% of shares outstanding` : ""
-        }.`
-      : "";
+  // The text the page builds in code (recipient, signature, price line, baby-shelf note, sources, disclaimer) comes from
+  // the same function the Word download uses, so the two always match.
+  const { recipientName, recipientTitle, addressText, addressLines, fromName, fromTitle, valuationDefault, babyShelfDefault, sourcesDefault, disclaimerDefault } =
+    letterTexts(d, n, opts);
 
   // Text the page builds in code can be overridden by hand: the edit is saved under `custom[key]`.
   const ov = (k: string, def: string) => n.custom?.[k] ?? def;
@@ -127,14 +112,6 @@ function LetterView({ id, report }: { id: string; report: Report }) {
     );
   const hasText = (k: string, def: string) => editing || !!(n.custom?.[k] ?? def);
 
-  const valuationDefault = priceBits.length > 0 ? `${priceBits.join(", ")}. ${volumeBit}`.trim() : "";
-  const babyShelfDefault =
-    m.babyShelfCeilingUsd != null
-      ? `**Baby-shelf note:** public float is under $75 million, so Form S-3 General Instruction I.B.6 would limit sales to roughly **${money(m.babyShelfCeilingUsd)}** in any 12 months (one-third of public float; estimate based on ${m.floatShares != null ? "Yahoo Finance float" : "public float"}).`
-      : "";
-  const sourcesDefault = `Sources: ${d.sources.map((s) => `${s.form} filed ${fmtDate(s.date)}${s.truncated ? " (partial)" : ""}`).join("; ")}; Yahoo Finance market data as of ${fmtDate(d.asOf)}.`;
-  const disclaimerDefault =
-    "This letter is provided by AC Sunshine Securities for discussion purposes only. It is not an offer to sell or a solicitation of an offer to buy any security, and it is not a commitment to underwrite or place any securities. It is based on public information believed to be reliable but not independently verified. Any offering would be made only by means of a prospectus supplement and accompanying prospectus. DRAFT: subject to compliance review before distribution.";
   const boxCls = "w-full rounded border border-sky-300 bg-sky-50 px-1 py-0.5 text-inherit";
 
   return (
@@ -151,6 +128,9 @@ function LetterView({ id, report }: { id: string; report: Report }) {
               <RefreshCw className="size-4" /> Regenerate…
             </Link>
             <button className="btn btn-secondary btn-sm" onClick={() => window.print()}><Printer className="size-4" /> Print / PDF</button>
+            <button className="btn btn-secondary btn-sm" onClick={downloadWord} disabled={wordBusy} title="Download this letter as a Word document, including any edits not yet saved">
+              {wordBusy ? <Spinner /> : <FileDown className="size-4" />} Word
+            </button>
             <button className="btn btn-primary btn-sm" onClick={save} disabled={!dirty || saving}>
               {saving ? <Spinner /> : <Save className="size-4" />} {dirty ? "Save changes" : "Saved"}
             </button>

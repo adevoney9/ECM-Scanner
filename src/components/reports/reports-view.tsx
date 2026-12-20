@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { FileText, SlidersHorizontal, Sparkles, Trash2 } from "lucide-react";
+import { FileDown, FileText, SlidersHorizontal, Sparkles, Trash2 } from "lucide-react";
 import { fmtDate, fmtRelative } from "@/lib/format";
 import type { Report, ReportSummary } from "@/lib/types";
 import { fetchJson, useFetch } from "@/lib/use-fetch";
+import { downloadReportDocx } from "@/lib/download-docx";
 import { Card, PageHeader } from "@/components/ui/card";
 import { Empty, ErrorNote, Skeleton, Spinner } from "@/components/ui/states";
 
@@ -16,6 +17,7 @@ export function ReportsView() {
   const [ticker, setTicker] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [wordBusy, setWordBusy] = useState<string | null>(null);
 
   async function generate(e: React.FormEvent) {
     e.preventDefault();
@@ -29,6 +31,18 @@ export function ReportsView() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setBusy(null);
+    }
+  }
+
+  async function word(r: ReportSummary) {
+    setError(null);
+    setWordBusy(r.id);
+    try {
+      await downloadReportDocx(r.id);
+    } catch (err) {
+      setError(`${r.ticker}: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setWordBusy(null);
     }
   }
 
@@ -95,6 +109,9 @@ export function ReportsView() {
                 <Link href={`/reports/${r.id}`} className="btn btn-ghost btn-sm">
                   Open
                 </Link>
+                <button className="btn btn-ghost btn-sm" onClick={() => word(r)} disabled={wordBusy === r.id} title="Download as a Word document">
+                  {wordBusy === r.id ? <Spinner /> : <FileDown className="size-4" />} Word
+                </button>
                 <button className="btn btn-ghost btn-sm" onClick={() => remove(r)} aria-label={`Delete ${r.ticker} report`}>
                   <Trash2 className="size-4" />
                 </button>
