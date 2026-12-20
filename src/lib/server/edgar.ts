@@ -506,10 +506,14 @@ export async function getCompany(tickerOrCik: string): Promise<EdgarCompany> {
   });
 }
 
-/** True if the company has any 424B prospectus (supplement) in its recent EDGAR filings. Reads only the filing index. */
+/** True if the company filed a 424B5 prospectus supplement within the last 12 months. Reads only the filing index. */
 export async function has424bFilings(cik: string): Promise<boolean> {
   const sub = await cached(`sec:subs:${cik}`, 10 * 60_000, () => secJson<Submissions>(`https://data.sec.gov/submissions/CIK${padCik(cik)}.json`));
-  return sub.filings.recent.form.some((f) => /^424B/i.test(f));
+  const cutoff = new Date();
+  cutoff.setFullYear(cutoff.getFullYear() - 1);
+  const since = cutoff.toISOString().slice(0, 10);
+  const { form, filingDate } = sub.filings.recent;
+  return form.some((f, i) => f.toUpperCase() === "424B5" && filingDate[i] >= since);
 }
 
 /** Name of a filing's main document, from its folder listing (for filings known only by accession number). */

@@ -179,6 +179,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE prospects ADD COLUMN has_424b INTEGER;
   ALTER TABLE prospects ADD COLUMN has_424b_checked_at TEXT;
   `,
+  // The rule became "a 424B5 within the last 12 months": re-check everyone once.
+  `
+  UPDATE prospects SET has_424b_checked_at = NULL;
+  `,
 ];
 
 async function connect(): Promise<Client> {

@@ -2,9 +2,9 @@ import { has424bFilings } from "./edgar";
 import { listProspects, updateProspect } from "./db";
 
 /**
- * Decides which of the two pipelines a company belongs in: companies that have filed a 424B prospectus (supplement)
- * go in the "with 424B" pipeline, everyone else in the "without" one. Read from the EDGAR filing index; no Claude tokens.
- * Companies that have none are checked again after a day, since they may file one later.
+ * Decides which of the two pipelines a company belongs in: companies that filed a 424B5 prospectus supplement within
+ * the last 12 months go in the "with 424B" pipeline, everyone else in the "without" one. Read from the EDGAR filing
+ * index; no Claude tokens. Everyone is checked again after a day, since companies move in (new filing) and out (it ages past 12 months).
  */
 const RECHECK_NO_MS = 86_400_000;
 const PER_CALL = 6;
@@ -23,7 +23,6 @@ export async function classify424b(cik: string | null): Promise<boolean | null> 
 export async function refreshPipelineClass(): Promise<{ pending: number }> {
   const all = await listProspects();
   const due = all.filter((p) => {
-    if (p.has424b === true) return false;
     if (!p.cik) return p.has424b == null; // no CIK: nothing to look up
     if (p.has424b == null) return true;
     return Date.now() - new Date(p.has424bCheckedAt ?? 0).getTime() > RECHECK_NO_MS;

@@ -25,7 +25,7 @@ export function PipelineView() {
   useEffect(() => {
     if (!data || data.length === 0) return;
     const now = Date.now();
-    const due = data.some((p) => p.has424b == null || (p.has424b === false && now - new Date(p.has424bCheckedAt ?? 0).getTime() > 86_400_000));
+    const due = data.some((p) => p.has424b == null || (now - new Date(p.has424bCheckedAt ?? 0).getTime() > 86_400_000));
     if (!due) return;
     let cancelled = false;
     (async () => {
@@ -189,8 +189,8 @@ export function PipelineView() {
         <div className="inline-flex rounded-lg border border-line bg-panel p-0.5 text-sm" role="tablist" aria-label="Pipeline">
           {(
             [
-              ["with", "With 424B filings", withCount, "Companies that have filed a 424B prospectus (supplement), e.g. an existing ATM"],
-              ["without", "Without 424B filings", withoutCount, "Companies with no 424B prospectus on file yet"],
+              ["with", "With 424B filings", withCount, "Companies that filed a 424B5 prospectus supplement in the last 12 months (e.g. an active ATM)"],
+              ["without", "Without 424B filings", withoutCount, "Companies with no 424B5 filing in the last 12 months"],
             ] as const
           ).map(([id, label, count, tip]) => (
             <button

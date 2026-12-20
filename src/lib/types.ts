@@ -65,7 +65,7 @@ export interface Prospect {
   activity: ActivityEntry[];
   /** Filled in from the shelf_info cache; null until looked up. */
   shelf?: ProspectShelf | null;
-  /** Which pipeline it sits in: true = the company has 424B filings; null = not checked yet (shown with the "without" pipeline until it is). */
+  /** Which pipeline it sits in: true = the company filed a 424B5 in the last 12 months; null = not checked yet (shown with the "without" pipeline until it is). */
   has424b?: boolean | null;
   has424bCheckedAt?: string | null;
 }
