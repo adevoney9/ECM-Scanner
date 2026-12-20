@@ -17,6 +17,33 @@ export function PipelineView() {
   const [adding, setAdding] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [actionError, setActionError] = useState<Error | null>(null);
+  // Two pipelines: companies that have filed 424B prospectuses, and those that haven't.
+  const [which, setWhich] = useState<"with" | "without">("with");
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Works out which pipeline each company belongs in (a few per call, from EDGAR's filing index) and reloads as results arrive.
+  useEffect(() => {
+    if (!data || data.length === 0) return;
+    const now = Date.now();
+    const due = data.some((p) => p.has424b == null || (p.has424b === false && now - new Date(p.has424bCheckedAt ?? 0).getTime() > 86_400_000));
+    if (!due) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        let pending = 1;
+        while (pending > 0 && !cancelled) {
+          pending = (await fetchJson<{ pending: number }>("/api/prospects/pipeline", { method: "POST" })).pending;
+          if (!cancelled) reload();
+        }
+      } catch {
+        /* companies stay where they are until the next try */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.length]);
 
   // Shelf sizes are read from EDGAR a few companies at a time; reload the board when new ones arrive.
   useEffect(() => {
@@ -64,15 +91,19 @@ export function PipelineView() {
     const q = query.trim().toLowerCase();
     return (data ?? []).filter(
       (p) =>
+        ((p.has424b === true) === (which === "with")) &&
         (priority === "all" || p.priority === priority) &&
         (!q ||
           p.ticker.toLowerCase().includes(q) ||
           p.name.toLowerCase().includes(q) ||
           p.tags.some((t) => t.toLowerCase().includes(q))),
     );
-  }, [data, query, priority]);
+  }, [data, query, priority, which]);
 
-  const activeCount = (data ?? []).filter((p) => stageById(p.stage).kind !== "terminal").length;
+  const inPipeline = (w: "with" | "without") => (data ?? []).filter((p) => (p.has424b === true) === (w === "with"));
+  const withCount = inPipeline("with").length;
+  const withoutCount = inPipeline("without").length;
+  const activeCount = (which === "with" ? inPipeline("with") : inPipeline("without")).filter((p) => stageById(p.stage).kind !== "terminal").length;
 
   async function move(id: string, stage: StageId) {
     const current = data?.find((p) => p.id === id);
@@ -112,7 +143,7 @@ export function PipelineView() {
         title="Pipeline"
         subtitle={
           data
-            ? `${activeCount} active prospects · drag cards between stages`
+            ? `${activeCount} active prospects in this pipeline · drag cards between stages`
             : "Manage prospects through the ATM capital-raising flow"
         }
         actions={
@@ -154,6 +185,29 @@ export function PipelineView() {
         }
       />
 
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="inline-flex rounded-lg border border-line bg-panel p-0.5 text-sm" role="tablist" aria-label="Pipeline">
+          {(
+            [
+              ["with", "With 424B filings", withCount, "Companies that have filed a 424B prospectus (supplement), e.g. an existing ATM"],
+              ["without", "Without 424B filings", withoutCount, "Companies with no 424B prospectus on file yet"],
+            ] as const
+          ).map(([id, label, count, tip]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={which === id}
+              title={tip}
+              onClick={() => setWhich(id)}
+              className={`rounded-md px-3 py-1.5 font-medium ${which === id ? "bg-accent text-white" : "text-muted hover:text-text"}`}
+            >
+              {label} <span className="opacity-70">({count})</span>
+            </button>
+          ))}
+        </div>
+        {notice && <span className="text-sm text-muted">{notice}</span>}
+      </div>
+
       {(error || actionError) && <ErrorNote error={(error ?? actionError)!} />}
 
       {!data && !error ? (
@@ -169,7 +223,12 @@ export function PipelineView() {
       <AddProspectDialog
         open={adding}
         onClose={() => setAdding(false)}
-        onCreated={(p) => mutate((list) => [...(list ?? []), p])}
+        onCreated={(p) => {
+          mutate((list) => [...(list ?? []), p]);
+          const w = p.has424b === true ? "with" : "without";
+          setWhich(w);
+          setNotice(`${p.ticker} was added to the ${w === "with" ? "With" : "Without"} 424B pipeline.`);
+        }}
       />
     </div>
   );

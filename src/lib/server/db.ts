@@ -175,6 +175,10 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (list_id, idx)
   );
   `,
+  `
+  ALTER TABLE prospects ADD COLUMN has_424b INTEGER;
+  ALTER TABLE prospects ADD COLUMN has_424b_checked_at TEXT;
+  `,
 ];
 
 async function connect(): Promise<Client> {
@@ -279,6 +283,8 @@ function toProspect(r: Row, activity: ActivityEntry[]): Prospect {
     updatedAt: String(r.updated_at),
     stageChangedAt: String(r.stage_changed_at),
     activity,
+    has424b: r.has_424b == null ? null : Number(r.has_424b) === 1,
+    has424bCheckedAt: (r.has_424b_checked_at as string | null) ?? null,
   };
 }
 
@@ -377,8 +383,8 @@ export async function insertProspect(p: Prospect): Promise<Prospect> {
   await batch([
     {
       sql: `INSERT INTO prospects (id, ticker, name, cik, stage, priority, target_raise_usd, tags, notes, snapshot,
-                                   created_at, updated_at, stage_changed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   created_at, updated_at, stage_changed_at, has_424b, has_424b_checked_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         p.id,
         p.ticker,
@@ -393,6 +399,8 @@ export async function insertProspect(p: Prospect): Promise<Prospect> {
         p.createdAt,
         p.updatedAt,
         p.stageChangedAt,
+        p.has424b == null ? null : p.has424b ? 1 : 0,
+        p.has424b == null ? null : new Date().toISOString(),
       ],
     },
     ...[...p.activity].reverse().map((a) => activityInsert(p.id, a)),
@@ -409,6 +417,7 @@ export interface ProspectFields {
   tags?: string[];
   snapshot?: MarketSnapshot | null;
   updatedAt?: string;
+  has424b?: boolean;
 }
 
 const COLUMN: Record<keyof ProspectFields, string> = {
@@ -420,6 +429,7 @@ const COLUMN: Record<keyof ProspectFields, string> = {
   tags: "tags",
   snapshot: "snapshot",
   updatedAt: "updated_at",
+  has424b: "has_424b",
 };
 
 export async function updateProspect(id: string, fields: ProspectFields): Promise<void> {
@@ -427,9 +437,10 @@ export async function updateProspect(id: string, fields: ProspectFields): Promis
   if (entries.length === 0) return;
   const sets = entries.map(([k]) => `${COLUMN[k]} = ?`).join(", ");
   const values = entries.map(([k, v]) =>
-    k === "tags" || k === "snapshot" ? (v == null ? null : JSON.stringify(v)) : v,
+    k === "tags" || k === "snapshot" ? (v == null ? null : JSON.stringify(v)) : k === "has424b" ? (v ? 1 : 0) : v,
   ) as InValue[];
-  await run(`UPDATE prospects SET ${sets} WHERE id = ?`, [...values, id]);
+  const checked = "has424b" in fields && fields.has424b !== undefined ? ", has_424b_checked_at = ?" : "";
+  await run(`UPDATE prospects SET ${sets}${checked} WHERE id = ?`, [...values, ...(checked ? [new Date().toISOString()] : []), id]);
 }
 
 export async function deleteProspect(id: string): Promise<boolean> {

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { insertProspect, listProspects, newId } from "@/lib/server/db";
 import { lookupTicker } from "@/lib/server/edgar";
 import { handle, UserFacingError } from "@/lib/server/http";
+import { classify424b } from "@/lib/server/pipeline-class";
 import { snapshotFor } from "@/lib/server/prospects";
 import { STAGE_IDS } from "@/lib/stages";
 import type { Prospect } from "@/lib/types";
@@ -47,6 +48,7 @@ export function POST(req: Request) {
       createdAt: now,
       updatedAt: now,
       stageChangedAt: now,
+      has424b: await classify424b(sec?.cik ?? null),
       activity: [{ id: newId(), at: now, kind: "created", text: "Added to pipeline" }],
     } satisfies Prospect);
     return Response.json(prospect, { status: 201 });

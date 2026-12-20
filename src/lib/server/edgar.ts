@@ -506,6 +506,12 @@ export async function getCompany(tickerOrCik: string): Promise<EdgarCompany> {
   });
 }
 
+/** True if the company has any 424B prospectus (supplement) in its recent EDGAR filings. Reads only the filing index. */
+export async function has424bFilings(cik: string): Promise<boolean> {
+  const sub = await cached(`sec:subs:${cik}`, 10 * 60_000, () => secJson<Submissions>(`https://data.sec.gov/submissions/CIK${padCik(cik)}.json`));
+  return sub.filings.recent.form.some((f) => /^424B/i.test(f));
+}
+
 /** Name of a filing's main document, from its folder listing (for filings known only by accession number). */
 export async function getMainDocumentName(cik: string, accession: string): Promise<string | null> {
   const dir = `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${accession.replace(/-/g, "")}`;
