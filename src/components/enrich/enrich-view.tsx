@@ -6,7 +6,7 @@ import { FileSpreadsheet, ListPlus, Pencil, RefreshCw, Trash2, Upload } from "lu
 import { cn, fmtDate, fmtMoneyCompact } from "@/lib/format";
 import { rangePosition } from "@/lib/range";
 import type { RowStats } from "@/lib/server/company-stats";
-import type { EnrichListSummary, EnrichRowView } from "@/lib/types";
+import type { EnrichListSummary, EnrichRowView, Prospect } from "@/lib/types";
 import { fetchJson, useFetch } from "@/lib/use-fetch";
 import { Badge } from "@/components/ui/badge";
 import { Card, PageHeader } from "@/components/ui/card";
@@ -233,6 +233,8 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
   const [looking, setLooking] = useState(false);
   const [sort, setSort] = useState<SortKey>("order");
   const [showMisses, setShowMisses] = useState(true);
+  const [hideInPipeline, setHideInPipeline] = useState(false);
+  const pipeline = useFetch<Prospect[]>("/api/prospects");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState<"export" | "pipeline" | "refresh" | null>(null);
@@ -277,8 +279,15 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run, id]);
 
+  // Companies already in the pipeline (matched by ticker or SEC number), so the box can leave them out.
+  const pipelineTickers = useMemo(() => new Set((pipeline.data ?? []).map((p) => p.ticker.toUpperCase())), [pipeline.data]);
+  const pipelineCiks = useMemo(() => new Set((pipeline.data ?? []).map((p) => p.cik).filter(Boolean)), [pipeline.data]);
+  const inPipeline = (r: EnrichRowView): boolean =>
+    !!r.data && ((!!r.data.ticker && pipelineTickers.has(r.data.ticker.toUpperCase())) || (!!r.data.cik && pipelineCiks.has(r.data.cik)));
+  const inPipelineCount = (rows ?? []).filter(inPipeline).length;
+
   const view = useMemo(() => {
-    const list = (rows ?? []).filter((r) => showMisses || r.data);
+    const list = (rows ?? []).filter((r) => (showMisses || r.data) && !(hideInPipeline && inPipeline(r)));
     if (sort === "order") return list;
     const keyOf = (r: EnrichRowView): number | null => {
       const d = r.data;
@@ -297,7 +306,8 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
       if (y == null) return -1;
       return ascending ? x - y : y - x;
     });
-  }, [rows, sort, showMisses]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, sort, showMisses, hideInPipeline, pipelineTickers, pipelineCiks]);
 
   async function download() {
     setWorking("export");
@@ -423,6 +433,10 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
               <option key={s.key} value={s.key}>{s.label}</option>
             ))}
           </select>
+        </label>
+        <label className="flex items-center gap-1.5" title="Leaves out companies that are already in your pipeline (either one), so you don't review them twice. The Excel file and Add to pipeline are not affected.">
+          <input type="checkbox" checked={hideInPipeline} onChange={(e) => setHideInPipeline(e.target.checked)} disabled={!pipeline.data} />
+          Hide companies already in the pipeline{pipeline.data ? ` (${inPipelineCount})` : ""}
         </label>
         {unmatched > 0 && (
           <label className="flex items-center gap-1.5">
