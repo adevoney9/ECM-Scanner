@@ -255,6 +255,7 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
   const [sort, setSort] = useState<SortKey>("order");
   const [showMisses, setShowMisses] = useState(true);
   const [hideInPipeline, setHideInPipeline] = useState(false);
+  const [hidePositive, setHidePositive] = useState(false);
   const pipeline = useFetch<Prospect[]>("/api/prospects");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -305,10 +306,11 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
   const pipelineCiks = useMemo(() => new Set((pipeline.data ?? []).map((p) => p.cik).filter(Boolean)), [pipeline.data]);
   const inPipeline = (r: EnrichRowView): boolean =>
     !!r.data && ((!!r.data.ticker && pipelineTickers.has(r.data.ticker.toUpperCase())) || (!!r.data.cik && pipelineCiks.has(r.data.cik)));
+  const positiveCount = (rows ?? []).filter((r) => r.data?.cashFlowPositive).length;
   const inPipelineCount = (rows ?? []).filter(inPipeline).length;
 
   const view = useMemo(() => {
-    const list = (rows ?? []).filter((r) => (showMisses || r.data) && !(hideInPipeline && inPipeline(r)));
+    const list = (rows ?? []).filter((r) => (showMisses || r.data) && !(hideInPipeline && inPipeline(r)) && !(hidePositive && r.data?.cashFlowPositive));
     if (sort === "order") return list;
     const keyOf = (r: EnrichRowView): number | null => {
       const d = r.data;
@@ -328,7 +330,7 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
       return ascending ? x - y : y - x;
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, sort, showMisses, hideInPipeline, pipelineTickers, pipelineCiks]);
+  }, [rows, sort, showMisses, hideInPipeline, hidePositive, pipelineTickers, pipelineCiks]);
 
   async function download() {
     setWorking("export");
@@ -458,6 +460,10 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
         <label className="flex items-center gap-1.5" title="Leaves out companies that are already in your pipeline (either one), so you don't review them twice. The Excel file and Add to pipeline are not affected.">
           <input type="checkbox" checked={hideInPipeline} onChange={(e) => setHideInPipeline(e.target.checked)} disabled={!pipeline.data} />
           Hide companies already in the pipeline{pipeline.data ? ` (${inPipelineCount})` : ""}
+        </label>
+        <label className="flex items-center gap-1.5" title="Leaves out companies that are cash-flow positive (not burning cash, so no runway to worry about). The Excel file and Add to pipeline are not affected.">
+          <input type="checkbox" checked={hidePositive} onChange={(e) => setHidePositive(e.target.checked)} />
+          Hide positive runway ({positiveCount})
         </label>
         {unmatched > 0 && (
           <label className="flex items-center gap-1.5">
