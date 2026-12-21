@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ExternalLink, Sparkles } from "lucide-react";
 import { cn, fmtNumber, fmtPctChange, fmtPrice, trendClass } from "@/lib/format";
 import type { AssetSummary, EdgarCompany, FilingAnalysis, FilingRef, Prospect } from "@/lib/types";
@@ -77,10 +78,14 @@ export function CompanyView({ ticker: rawTicker }: { ticker: string }) {
     }
   }
 
+  // Where the "back" link goes: the page that sent you here (only known in-app pages), otherwise the pipeline.
+  const from = useSearchParams().get("from");
+  const back = from === "/enrich" ? { href: "/enrich", label: "Upload & Enrich" } : { href: "/pipeline", label: "Pipeline" };
+
   return (
     <div className="mx-auto max-w-[1600px] space-y-6 p-6 lg:p-8">
-      <Link href="/pipeline" className="inline-flex items-center gap-1 text-sm text-muted hover:text-text">
-        <ArrowLeft className="size-4" /> Pipeline
+      <Link href={back.href} className="inline-flex items-center gap-1 text-sm text-muted hover:text-text">
+        <ArrowLeft className="size-4" /> {back.label}
       </Link>
 
       {/* Header */}

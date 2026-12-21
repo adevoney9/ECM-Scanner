@@ -33,7 +33,28 @@ async function errorOf(res: Response): Promise<string> {
 
 export function EnrichView() {
   const lists = useFetch<EnrichListSummary[]>("/api/enrich/lists");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelectedState] = useState<string | null>(null);
+  // Remember which list is open so coming back from a company page returns to it, not to the newest list.
+  const setSelected = (id: string | null) => {
+    setSelectedState(id);
+    try {
+      if (id) sessionStorage.setItem("enrich:list", id);
+      else sessionStorage.removeItem("enrich:list");
+    } catch {
+      /* private mode: falls back to the newest list */
+    }
+  };
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        const saved = sessionStorage.getItem("enrich:list");
+        if (saved) setSelectedState(saved);
+      } catch {
+        /* ignore */
+      }
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [column, setColumn] = useState(0);
@@ -454,7 +475,7 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     {r.data.ticker ? (
-                      <Link href={`/companies/${encodeURIComponent(r.data.ticker)}`} className="font-mono font-semibold hover:text-info">
+                      <Link href={`/companies/${encodeURIComponent(r.data.ticker)}?from=/enrich`} target="_blank" rel="noopener" className="font-mono font-semibold hover:text-info">
                         {r.data.ticker}
                       </Link>
                     ) : null}
