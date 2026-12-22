@@ -481,3 +481,26 @@ export interface Contact {
   createdAt: string;
   updatedAt: string;
 }
+
+// ---------- Compliance review ----------
+
+export type ComplianceStatus = "in_review" | "changes" | "approved" | "sent";
+
+/** A report (an uploaded file, or a saved report as Word) handed to compliance before it goes out. */
+export interface ComplianceItem {
+  id: string;
+  title: string;
+  ticker: string | null;
+  /** Set when it was made from a saved report in the app. */
+  reportId: string | null;
+  fileName: string;
+  size: number;
+  status: ComplianceStatus;
+  /** The reviewer's comments. */
+  notes: string;
+  history: { at: string; text: string }[];
+  createdAt: string;
+  updatedAt: string;
+  /** When it was last approved, sent back or marked sent. */
+  decidedAt: string | null;
+}

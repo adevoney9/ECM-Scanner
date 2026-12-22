@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { Client, InValue } from "@libsql/client";
 import type { AnalysisResult } from "@/lib/analysis-schema";
-import type { CompanySignals, EnrichedCompany, EnrichListSummary, EnrichRowView, ProspectShelf, ActivityEntry, Contact, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
+import type { ComplianceItem, ComplianceStatus, CompanySignals, EnrichedCompany, EnrichListSummary, EnrichRowView, ProspectShelf, ActivityEntry, Contact, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
 import { UserFacingError } from "./http";
 
 /**
@@ -182,6 +182,24 @@ const MIGRATIONS: string[] = [
   // The rule became "a 424B5 within the last 12 months": re-check everyone once.
   `
   UPDATE prospects SET has_424b_checked_at = NULL;
+  `,
+  `
+  CREATE TABLE compliance_items (
+    id          TEXT PRIMARY KEY,
+    title       TEXT NOT NULL,
+    ticker      TEXT,
+    report_id   TEXT,
+    file_name   TEXT NOT NULL,
+    mime        TEXT NOT NULL,
+    size        INTEGER NOT NULL,
+    file        BLOB NOT NULL,
+    status      TEXT NOT NULL,
+    notes       TEXT NOT NULL DEFAULT '',
+    history     TEXT NOT NULL DEFAULT '[]',
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    decided_at  TEXT
+  );
   `,
 ];
 
@@ -940,4 +958,90 @@ export async function renameEnrichList(id: string, name: string): Promise<boolea
 export async function deleteEnrichList(id: string): Promise<boolean> {
   await run("DELETE FROM enrich_rows WHERE list_id = ?", [id]);
   return (await run("DELETE FROM enrich_lists WHERE id = ?", [id])) > 0;
+}
+
+// ---------- compliance review ----------
+
+const toCompliance = (r: Row): ComplianceItem => ({
+  id: String(r.id),
+  title: String(r.title),
+  ticker: (r.ticker as string | null) ?? null,
+  reportId: (r.report_id as string | null) ?? null,
+  fileName: String(r.file_name),
+  size: Number(r.size),
+  status: r.status as ComplianceStatus,
+  notes: String(r.notes ?? ""),
+  history: parseJson<{ at: string; text: string }[]>(r.history, []),
+  createdAt: String(r.created_at),
+  updatedAt: String(r.updated_at),
+  decidedAt: (r.decided_at as string | null) ?? null,
+});
+
+const COMPLIANCE_COLUMNS = "id, title, ticker, report_id, file_name, size, status, notes, history, created_at, updated_at, decided_at";
+
+export async function listComplianceItems(): Promise<ComplianceItem[]> {
+  return (await all(`SELECT ${COMPLIANCE_COLUMNS} FROM compliance_items ORDER BY created_at DESC`)).map(toCompliance);
+}
+
+export async function getComplianceItem(id: string): Promise<ComplianceItem | null> {
+  const row = await one(`SELECT ${COMPLIANCE_COLUMNS} FROM compliance_items WHERE id = ?`, [id]);
+  return row ? toCompliance(row) : null;
+}
+
+export async function getComplianceFile(id: string): Promise<{ fileName: string; mime: string; bytes: Uint8Array } | null> {
+  const row = await one("SELECT file_name, mime, file FROM compliance_items WHERE id = ?", [id]);
+  if (!row) return null;
+  const f = row.file;
+  const bytes = f instanceof ArrayBuffer ? new Uint8Array(f) : ArrayBuffer.isView(f) ? new Uint8Array(f.buffer, f.byteOffset, f.byteLength) : new Uint8Array();
+  return { fileName: String(row.file_name), mime: String(row.mime), bytes };
+}
+
+export async function insertComplianceItem(i: {
+  title: string;
+  ticker: string | null;
+  reportId: string | null;
+  fileName: string;
+  mime: string;
+  bytes: Uint8Array;
+  note: string;
+}): Promise<ComplianceItem> {
+  const id = newId();
+  const now = new Date().toISOString();
+  const history = [{ at: now, text: i.note ? `Submitted for review: ${i.note}` : "Submitted for review" }];
+  const buf = i.bytes.buffer.slice(i.bytes.byteOffset, i.bytes.byteOffset + i.bytes.byteLength) as ArrayBuffer;
+  await run(
+    `INSERT INTO compliance_items (id, title, ticker, report_id, file_name, mime, size, file, status, notes, history, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_review', '', ?, ?, ?)`,
+    [id, i.title, i.ticker, i.reportId, i.fileName, i.mime, i.bytes.byteLength, buf, JSON.stringify(history), now, now],
+  );
+  return (await getComplianceItem(id))!;
+}
+
+export async function updateComplianceItem(
+  id: string,
+  fields: { status?: ComplianceStatus; notes?: string; title?: string },
+  historyText?: string,
+): Promise<ComplianceItem | null> {
+  const cur = await getComplianceItem(id);
+  if (!cur) return null;
+  const now = new Date().toISOString();
+  const history = historyText ? [{ at: now, text: historyText }, ...cur.history] : cur.history;
+  const statusChanged = fields.status !== undefined && fields.status !== cur.status;
+  await run(
+    "UPDATE compliance_items SET title = ?, notes = ?, status = ?, history = ?, updated_at = ?, decided_at = ? WHERE id = ?",
+    [
+      fields.title ?? cur.title,
+      fields.notes ?? cur.notes,
+      fields.status ?? cur.status,
+      JSON.stringify(history),
+      now,
+      statusChanged ? (fields.status === "in_review" ? null : now) : cur.decidedAt,
+      id,
+    ],
+  );
+  return getComplianceItem(id);
+}
+
+export async function deleteComplianceItem(id: string): Promise<boolean> {
+  return (await run("DELETE FROM compliance_items WHERE id = ?", [id])) > 0;
 }
