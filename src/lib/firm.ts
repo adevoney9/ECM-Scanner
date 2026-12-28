@@ -15,7 +15,7 @@ export const FIRM = {
 /** The people a letter can be sent by. `signature` = a typed script signature is printed above the name. */
 export const SIGNERS: { name: string; title: string; signature: boolean; email?: string }[] = [
   { name: "Anthony DeVoney", title: "VP of Investment Banking", signature: true, email: "anthony.devoney@acsunshine.com" },
-  { name: "Mingchen Song", title: "Investment Banker", signature: true },
+  { name: "Mingchen Song", title: "Investment Banker", signature: true, email: "acsib@acsunshine.com" },
 ];
 
 /** The signer's own email, printed under their title, if we have one. */
