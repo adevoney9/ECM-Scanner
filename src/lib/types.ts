@@ -486,6 +486,16 @@ export interface Contact {
 
 export type ComplianceStatus = "in_review" | "changes" | "approved" | "sent";
 
+/** A comment the reviewer left on a company's submission. */
+export interface ComplianceComment {
+  id: string;
+  itemId: string;
+  ticker: string | null;
+  author: string;
+  text: string;
+  createdAt: string;
+}
+
 /** A report (an uploaded file, or a saved report as Word) handed to compliance before it goes out. */
 export interface ComplianceItem {
   id: string;
@@ -499,6 +509,8 @@ export interface ComplianceItem {
   /** The reviewer's comments. */
   notes: string;
   history: { at: string; text: string }[];
+  /** The reviewer's dated comments, oldest first. */
+  comments: ComplianceComment[];
   createdAt: string;
   updatedAt: string;
   /** When it was last approved, sent back or marked sent. */

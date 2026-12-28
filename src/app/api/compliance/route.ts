@@ -16,18 +16,24 @@ export function GET() {
   return handle(async () => Response.json(await listComplianceItems()));
 }
 
-const FromReport = z.object({ reportId: z.string().min(1), note: z.string().trim().max(2000).default("") });
+const FromReport = z.object({
+  reportId: z.string().min(1),
+  note: z.string().trim().max(2000).default(""),
+  /** Edits on screen that aren't saved yet; the Word file is built from these when given. */
+  narrative: z.unknown().optional(),
+  options: z.record(z.string(), z.unknown()).optional(),
+});
 
 // POST /api/compliance
-//   JSON { reportId, note? }                    → freezes a saved report as a Word file and submits it
+//   JSON { reportId, note?, narrative?, options? }                  → freezes a saved report as a Word file and submits it
 //   multipart (file, title?, ticker?, note?)    → submits an uploaded Word or PDF file
 export function POST(req: Request) {
   return handle(async () => {
     if ((req.headers.get("content-type") ?? "").includes("application/json")) {
-      const { reportId, note } = FromReport.parse(await req.json());
+      const { reportId, note, narrative, options } = FromReport.parse(await req.json());
       const report = await getReport(reportId);
       if (!report) throw new UserFacingError("Report not found.", 404);
-      const f = await reportDocxFile(req, reportId);
+      const f = await reportDocxFile(req, reportId, { narrative, options });
       const item = await insertComplianceItem({
         title: `${f.companyName} (${f.ticker}) proposal letter`,
         ticker: f.ticker,

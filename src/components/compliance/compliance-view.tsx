@@ -1,9 +1,9 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Download, FilePlus2, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { Download, FilePlus2, MessageSquare, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { fmtDate, fmtRelative } from "@/lib/format";
-import type { ComplianceItem, ComplianceStatus, ReportSummary } from "@/lib/types";
+import type { ComplianceComment, ComplianceItem, ComplianceStatus, ReportSummary } from "@/lib/types";
 import { fetchJson, useFetch } from "@/lib/use-fetch";
 import { Badge } from "@/components/ui/badge";
 import { Card, PageHeader } from "@/components/ui/card";
@@ -164,7 +164,15 @@ export function ComplianceView() {
         ) : (
           <ul className="divide-y divide-line">
             {shown.map((i) => (
-              <ItemRow key={i.id} item={i} busy={busy === i.id} onPatch={(b) => patch(i.id, b)} onDelete={() => remove(i)} />
+              <ItemRow
+                key={i.id}
+                item={i}
+                others={i.ticker ? all.filter((o) => o.id !== i.id && o.ticker === i.ticker).flatMap((o) => o.comments) : []}
+                busy={busy === i.id}
+                onPatch={(b) => patch(i.id, b)}
+                onDelete={() => remove(i)}
+                onNotesChanged={items.reload}
+              />
             ))}
           </ul>
         )}
@@ -173,10 +181,61 @@ export function ComplianceView() {
   );
 }
 
-function ItemRow({ item: i, busy, onPatch, onDelete }: { item: ComplianceItem; busy: boolean; onPatch: (b: Partial<Pick<ComplianceItem, "status" | "notes">>) => void; onDelete: () => void }) {
+function ItemRow({
+  item: i,
+  others,
+  busy,
+  onPatch,
+  onDelete,
+  onNotesChanged,
+}: {
+  item: ComplianceItem;
+  /** Notes left on other submissions for the same company. */
+  others: ComplianceComment[];
+  busy: boolean;
+  onPatch: (b: Partial<Pick<ComplianceItem, "status" | "notes">>) => void;
+  onDelete: () => void;
+  onNotesChanged: () => void;
+}) {
   const [open, setOpen] = useState(false);
-  const [notes, setNotes] = useState(i.notes);
+  const [text, setText] = useState("");
+  const [author, setAuthor] = useState(() => {
+    try {
+      return localStorage.getItem("compliance:author") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const st = statusOf(i.status);
+  const thread = [...i.comments, ...others].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  async function addNote() {
+    setSaving(true);
+    setErr(null);
+    try {
+      await fetchJson(`/api/compliance/${i.id}/notes`, { method: "POST", body: JSON.stringify({ author, text }) });
+      try {
+        localStorage.setItem("compliance:author", author.trim());
+      } catch {
+        /* ignore */
+      }
+      setText("");
+      onNotesChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteNote(c: ComplianceComment) {
+    if (!confirm("Delete this note?")) return;
+    await fetchJson(`/api/compliance/${c.itemId}/notes/${c.id}`, { method: "DELETE" });
+    onNotesChanged();
+  }
+
   return (
     <li className="py-3 text-sm">
       <div className="flex flex-wrap items-center gap-3">
@@ -198,6 +257,9 @@ function ItemRow({ item: i, busy, onPatch, onDelete }: { item: ComplianceItem; b
             </option>
           ))}
         </select>
+        <button className="btn btn-secondary btn-sm" onClick={() => setOpen((o) => !o)} title="Leave or read the reviewer's notes on this company">
+          <MessageSquare className="size-4" /> Notes{thread.length ? ` (${thread.length})` : ""}
+        </button>
         <a className="btn btn-ghost btn-sm" href={`/api/compliance/${i.id}/file`} title="Download the file exactly as submitted">
           <Download className="size-4" /> File
         </a>
@@ -205,15 +267,47 @@ function ItemRow({ item: i, busy, onPatch, onDelete }: { item: ComplianceItem; b
           <Trash2 className="size-4" />
         </button>
       </div>
-      {i.notes && !open && <p className="mt-1 ml-0 line-clamp-2 text-xs text-muted">Reviewer notes: {i.notes}</p>}
+      {!open && thread.length > 0 && (
+        <p className="mt-1 line-clamp-1 text-xs text-muted">
+          <b>{thread[thread.length - 1].author}:</b> {thread[thread.length - 1].text}
+        </p>
+      )}
       {open && (
         <div className="mt-3 grid gap-4 md:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-muted">Reviewer notes</label>
-            <textarea className="input min-h-28 w-full" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Comments from compliance" />
-            <button className="btn btn-secondary btn-sm mt-2" onClick={() => onPatch({ notes })} disabled={busy || notes === i.notes}>
-              Save notes
+            <div className="mb-1 text-xs font-semibold text-muted">Reviewer notes{i.ticker ? ` on ${i.ticker}` : ""}</div>
+            {i.notes && (
+              <p className="mb-2 rounded border border-line bg-panel-2 p-2 text-xs">
+                <span className="text-faint">Earlier note:</span> {i.notes}
+              </p>
+            )}
+            {thread.length === 0 ? (
+              <p className="mb-2 text-xs text-faint">No notes yet.</p>
+            ) : (
+              <ul className="mb-3 space-y-2">
+                {thread.map((c) => (
+                  <li key={c.id} className="rounded border border-line bg-panel-2 p-2 text-xs">
+                    <div className="mb-0.5 flex items-center gap-2 text-faint">
+                      <b className="text-text">{c.author}</b>
+                      <span>{fmtDate(c.createdAt)}</span>
+                      {c.itemId !== i.id && <span title="Left on another submission for this company">· earlier submission</span>}
+                      {c.itemId === i.id && (
+                        <button className="ml-auto hover:text-down" onClick={() => deleteNote(c)} aria-label="Delete note">
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <p className="whitespace-pre-wrap">{c.text}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <input className="input mb-2 w-full py-1 text-xs" placeholder="Your name" value={author} onChange={(e) => setAuthor(e.target.value)} />
+            <textarea className="input min-h-20 w-full" value={text} onChange={(e) => setText(e.target.value)} placeholder="Leave a note on this company…" />
+            <button className="btn btn-secondary btn-sm mt-2" onClick={addNote} disabled={saving || !text.trim() || !author.trim()}>
+              {saving ? <Spinner /> : <MessageSquare className="size-4" />} Add note
             </button>
+            {err && <ErrorNote error={err} className="mt-2" />}
           </div>
           <div>
             <div className="mb-1 text-xs font-semibold text-muted">History</div>

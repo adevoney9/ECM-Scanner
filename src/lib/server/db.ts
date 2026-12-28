@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { Client, InValue } from "@libsql/client";
 import type { AnalysisResult } from "@/lib/analysis-schema";
-import type { ComplianceItem, ComplianceStatus, CompanySignals, EnrichedCompany, EnrichListSummary, EnrichRowView, ProspectShelf, ActivityEntry, Contact, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
+import type { ComplianceComment, ComplianceItem, ComplianceStatus, CompanySignals, EnrichedCompany, EnrichListSummary, EnrichRowView, ProspectShelf, ActivityEntry, Contact, FilingAnalysis, FilingEvent, Report, ReportData, ReportSummary, MarketSnapshot, Priority, Prospect, StageId } from "@/lib/types";
 import { UserFacingError } from "./http";
 
 /**
@@ -200,6 +200,17 @@ const MIGRATIONS: string[] = [
     updated_at  TEXT NOT NULL,
     decided_at  TEXT
   );
+  `,
+  `
+  CREATE TABLE compliance_comments (
+    id          TEXT PRIMARY KEY,
+    item_id     TEXT NOT NULL,
+    ticker      TEXT,
+    author      TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+  );
+  CREATE INDEX compliance_comments_item ON compliance_comments(item_id);
   `,
 ];
 
@@ -962,7 +973,16 @@ export async function deleteEnrichList(id: string): Promise<boolean> {
 
 // ---------- compliance review ----------
 
-const toCompliance = (r: Row): ComplianceItem => ({
+const toComment = (r: Row): ComplianceComment => ({
+  id: String(r.id),
+  itemId: String(r.item_id),
+  ticker: (r.ticker as string | null) ?? null,
+  author: String(r.author),
+  text: String(r.text),
+  createdAt: String(r.created_at),
+});
+
+const toCompliance = (r: Row, comments: ComplianceComment[] = []): ComplianceItem => ({
   id: String(r.id),
   title: String(r.title),
   ticker: (r.ticker as string | null) ?? null,
@@ -972,6 +992,7 @@ const toCompliance = (r: Row): ComplianceItem => ({
   status: r.status as ComplianceStatus,
   notes: String(r.notes ?? ""),
   history: parseJson<{ at: string; text: string }[]>(r.history, []),
+  comments,
   createdAt: String(r.created_at),
   updatedAt: String(r.updated_at),
   decidedAt: (r.decided_at as string | null) ?? null,
@@ -980,12 +1001,36 @@ const toCompliance = (r: Row): ComplianceItem => ({
 const COMPLIANCE_COLUMNS = "id, title, ticker, report_id, file_name, size, status, notes, history, created_at, updated_at, decided_at";
 
 export async function listComplianceItems(): Promise<ComplianceItem[]> {
-  return (await all(`SELECT ${COMPLIANCE_COLUMNS} FROM compliance_items ORDER BY created_at DESC`)).map(toCompliance);
+  const comments = new Map<string, ComplianceComment[]>();
+  for (const c of (await all("SELECT * FROM compliance_comments ORDER BY created_at")).map(toComment)) {
+    comments.set(c.itemId, [...(comments.get(c.itemId) ?? []), c]);
+  }
+  return (await all(`SELECT ${COMPLIANCE_COLUMNS} FROM compliance_items ORDER BY created_at DESC`)).map((r) => toCompliance(r, comments.get(String(r.id)) ?? []));
 }
 
 export async function getComplianceItem(id: string): Promise<ComplianceItem | null> {
   const row = await one(`SELECT ${COMPLIANCE_COLUMNS} FROM compliance_items WHERE id = ?`, [id]);
-  return row ? toCompliance(row) : null;
+  if (!row) return null;
+  return toCompliance(row, (await all("SELECT * FROM compliance_comments WHERE item_id = ? ORDER BY created_at", [id])).map(toComment));
+}
+
+export async function addComplianceComment(itemId: string, author: string, text: string): Promise<ComplianceComment | null> {
+  const item = await one("SELECT ticker FROM compliance_items WHERE id = ?", [itemId]);
+  if (!item) return null;
+  const id = newId();
+  await run("INSERT INTO compliance_comments (id, item_id, ticker, author, text, created_at) VALUES (?, ?, ?, ?, ?, ?)", [
+    id,
+    itemId,
+    (item.ticker as string | null) ?? null,
+    author,
+    text,
+    new Date().toISOString(),
+  ]);
+  return toComment((await one("SELECT * FROM compliance_comments WHERE id = ?", [id]))!);
+}
+
+export async function deleteComplianceComment(itemId: string, id: string): Promise<boolean> {
+  return (await run("DELETE FROM compliance_comments WHERE id = ? AND item_id = ?", [id, itemId])) > 0;
 }
 
 export async function getComplianceFile(id: string): Promise<{ fileName: string; mime: string; bytes: Uint8Array } | null> {
@@ -1043,5 +1088,6 @@ export async function updateComplianceItem(
 }
 
 export async function deleteComplianceItem(id: string): Promise<boolean> {
+  await run("DELETE FROM compliance_comments WHERE item_id = ?", [id]);
   return (await run("DELETE FROM compliance_items WHERE id = ?", [id])) > 0;
 }

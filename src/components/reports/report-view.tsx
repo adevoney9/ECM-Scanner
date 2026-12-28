@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { downloadReportDocx } from "@/lib/download-docx";
-import { ArrowLeft, FileDown, Pencil, Printer, RefreshCw, Save, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, FileDown, Pencil, Printer, RefreshCw, Save, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { FIRM, SIGNATURE_FONT_CSS, signatureFor } from "@/lib/firm";
 import { fmtDate, fmtNumber } from "@/lib/format";
 import { letterTexts, longDate, money, num, salutation, stripCredentials } from "@/lib/report-letter";
@@ -38,6 +38,8 @@ function LetterView({ id, report }: { id: string; report: Report }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [wordBusy, setWordBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
 
   // Reset if the report is reloaded with different saved content.
   useEffect(() => {
@@ -86,6 +88,21 @@ function LetterView({ id, report }: { id: string; report: Report }) {
     }
   }
 
+  // Hands the letter, as it reads on screen right now (unsaved edits included), to the Compliance tab as a Word file.
+  async function sendToCompliance() {
+    if (dirty && !confirm("You have unsaved edits. The Word file sent to compliance will include them. Send it now?")) return;
+    setSending(true);
+    setSaveError(null);
+    try {
+      await fetchJson("/api/compliance", { method: "POST", body: JSON.stringify({ reportId: id, narrative: n, options: opts }) });
+      setSent(true);
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSending(false);
+    }
+  }
+
   const show = (k: string) => !opts.hide.includes(k);
   const theme = THEMES[opts.theme];
   const compact = opts.density === "compact";
@@ -131,6 +148,14 @@ function LetterView({ id, report }: { id: string; report: Report }) {
             <button className="btn btn-secondary btn-sm" onClick={downloadWord} disabled={wordBusy} title="Download this letter as a Word document, including any edits not yet saved">
               {wordBusy ? <Spinner /> : <FileDown className="size-4" />} Word
             </button>
+            <button className="btn btn-secondary btn-sm" onClick={sendToCompliance} disabled={sending} title="Send this letter to the Compliance tab as a Word file for review">
+              {sending ? <Spinner /> : <ShieldCheck className="size-4" />} Send to compliance
+            </button>
+            {sent && (
+              <Link href="/compliance" className="text-sm text-up underline">
+                Sent. Open Compliance
+              </Link>
+            )}
             <button className="btn btn-primary btn-sm" onClick={save} disabled={!dirty || saving}>
               {saving ? <Spinner /> : <Save className="size-4" />} {dirty ? "Save changes" : "Saved"}
             </button>

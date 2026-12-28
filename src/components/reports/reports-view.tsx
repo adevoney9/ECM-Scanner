@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { FileDown, FileText, SlidersHorizontal, Sparkles, Trash2 } from "lucide-react";
+import { FileDown, FileText, ShieldCheck, SlidersHorizontal, Sparkles, Trash2 } from "lucide-react";
 import { fmtDate, fmtRelative } from "@/lib/format";
 import type { Report, ReportSummary } from "@/lib/types";
 import { fetchJson, useFetch } from "@/lib/use-fetch";
@@ -18,6 +18,7 @@ export function ReportsView() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [wordBusy, setWordBusy] = useState<string | null>(null);
+  const [sentIds, setSentIds] = useState<Set<string>>(new Set());
 
   async function generate(e: React.FormEvent) {
     e.preventDefault();
@@ -39,6 +40,19 @@ export function ReportsView() {
     setWordBusy(r.id);
     try {
       await downloadReportDocx(r.id);
+    } catch (err) {
+      setError(`${r.ticker}: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setWordBusy(null);
+    }
+  }
+
+  async function toCompliance(r: ReportSummary) {
+    setError(null);
+    setWordBusy(`c:${r.id}`);
+    try {
+      await fetchJson("/api/compliance", { method: "POST", body: JSON.stringify({ reportId: r.id }) });
+      setSentIds((s) => new Set(s).add(r.id));
     } catch (err) {
       setError(`${r.ticker}: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -111,6 +125,14 @@ export function ReportsView() {
                 </Link>
                 <button className="btn btn-ghost btn-sm" onClick={() => word(r)} disabled={wordBusy === r.id} title="Download as a Word document">
                   {wordBusy === r.id ? <Spinner /> : <FileDown className="size-4" />} Word
+                </button>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => toCompliance(r)}
+                  disabled={wordBusy === `c:${r.id}`}
+                  title="Send to the Compliance tab as a Word file for review"
+                >
+                  {wordBusy === `c:${r.id}` ? <Spinner /> : <ShieldCheck className="size-4" />} {sentIds.has(r.id) ? "Sent ✓" : "Compliance"}
                 </button>
                 <button className="btn btn-ghost btn-sm" onClick={() => remove(r)} aria-label={`Delete ${r.ticker} report`}>
                   <Trash2 className="size-4" />
