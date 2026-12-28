@@ -8,6 +8,7 @@ export type StageId =
   | "sourced"
   | "screening"
   | "qualified"
+  | "compliance"
   | "outreach"
   | "discussions"
   | "mandate"

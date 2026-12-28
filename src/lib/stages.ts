@@ -33,6 +33,13 @@ export const STAGES: StageDef[] = [
     kind: "active",
   },
   {
+    id: "compliance",
+    label: "In Compliance",
+    short: "Compliance",
+    description: "Report and approach with compliance for review. Nothing goes out until it is approved.",
+    kind: "active",
+  },
+  {
     id: "outreach",
     label: "Outreach",
     short: "Outreach",
