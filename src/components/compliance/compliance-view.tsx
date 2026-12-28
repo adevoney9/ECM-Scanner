@@ -5,17 +5,13 @@ import { Download, FilePlus2, MessageSquare, ShieldCheck, Trash2, Upload } from 
 import { fmtDate, fmtRelative } from "@/lib/format";
 import type { ComplianceComment, ComplianceItem, ComplianceStatus, ReportSummary } from "@/lib/types";
 import { fetchJson, useFetch } from "@/lib/use-fetch";
+import { COMPLIANCE_STATUSES, complianceStatusOf } from "@/lib/compliance-status";
 import { Badge } from "@/components/ui/badge";
 import { Card, PageHeader } from "@/components/ui/card";
 import { Empty, ErrorNote, Skeleton, Spinner } from "@/components/ui/states";
 
-const STATUSES: { id: ComplianceStatus; label: string; tone: "warn" | "down" | "up" | "info" }[] = [
-  { id: "in_review", label: "In review", tone: "warn" },
-  { id: "changes", label: "Changes requested", tone: "down" },
-  { id: "approved", label: "Approved", tone: "up" },
-  { id: "sent", label: "Sent", tone: "info" },
-];
-const statusOf = (id: ComplianceStatus) => STATUSES.find((s) => s.id === id)!;
+const STATUSES = COMPLIANCE_STATUSES;
+const statusOf = complianceStatusOf;
 const kb = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
 
 export function ComplianceView() {

@@ -5,20 +5,23 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { FileDown, FileText, ShieldCheck, SlidersHorizontal, Sparkles, Trash2 } from "lucide-react";
 import { fmtDate, fmtRelative } from "@/lib/format";
-import type { Report, ReportSummary } from "@/lib/types";
+import type { ComplianceItem, Report, ReportSummary } from "@/lib/types";
 import { fetchJson, useFetch } from "@/lib/use-fetch";
 import { downloadReportDocx } from "@/lib/download-docx";
+import { complianceStatusOf, latestByReport } from "@/lib/compliance-status";
+import { Badge } from "@/components/ui/badge";
 import { Card, PageHeader } from "@/components/ui/card";
 import { Empty, ErrorNote, Skeleton, Spinner } from "@/components/ui/states";
 
 export function ReportsView() {
   const router = useRouter();
   const reports = useFetch<ReportSummary[]>("/api/reports");
+  const compliance = useFetch<ComplianceItem[]>("/api/compliance");
+  const inCompliance = latestByReport(compliance.data);
   const [ticker, setTicker] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [wordBusy, setWordBusy] = useState<string | null>(null);
-  const [sentIds, setSentIds] = useState<Set<string>>(new Set());
 
   async function generate(e: React.FormEvent) {
     e.preventDefault();
@@ -52,7 +55,7 @@ export function ReportsView() {
     setWordBusy(`c:${r.id}`);
     try {
       await fetchJson("/api/compliance", { method: "POST", body: JSON.stringify({ reportId: r.id }) });
-      setSentIds((s) => new Set(s).add(r.id));
+      compliance.reload();
     } catch (err) {
       setError(`${r.ticker}: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -114,6 +117,16 @@ export function ReportsView() {
                 <Link href={`/reports/${r.id}`} className="min-w-0 flex-1 truncate hover:text-info">
                   {r.companyName}
                 </Link>
+                {inCompliance.get(r.id) && (
+                  <Link
+                    href="/compliance"
+                    title={`Sent to compliance ${fmtDate(inCompliance.get(r.id)!.createdAt)}. Click to open the Compliance tab.`}
+                  >
+                    <Badge tone={complianceStatusOf(inCompliance.get(r.id)!.status).tone}>
+                      <ShieldCheck className="size-3" /> {complianceStatusOf(inCompliance.get(r.id)!.status).label}
+                    </Badge>
+                  </Link>
+                )}
                 <span className="hidden text-xs text-faint sm:block" title={`${r.usage.inputTokens.toLocaleString()} in / ${r.usage.outputTokens.toLocaleString()} out tokens`}>
                   {r.model}
                 </span>
@@ -132,7 +145,7 @@ export function ReportsView() {
                   disabled={wordBusy === `c:${r.id}`}
                   title="Send to the Compliance tab as a Word file for review"
                 >
-                  {wordBusy === `c:${r.id}` ? <Spinner /> : <ShieldCheck className="size-4" />} {sentIds.has(r.id) ? "Sent ✓" : "Compliance"}
+                  {wordBusy === `c:${r.id}` ? <Spinner /> : <ShieldCheck className="size-4" />} {inCompliance.has(r.id) ? "Send again" : "Compliance"}
                 </button>
                 <button className="btn btn-ghost btn-sm" onClick={() => remove(r)} aria-label={`Delete ${r.ticker} report`}>
                   <Trash2 className="size-4" />

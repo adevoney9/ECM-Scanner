@@ -9,7 +9,9 @@ import { fmtDate, fmtNumber } from "@/lib/format";
 import { letterTexts, longDate, money, num, salutation, stripCredentials } from "@/lib/report-letter";
 import { DEFAULT_OPTIONS, THEMES, type ReportOptions } from "@/lib/report-options";
 import { isLetter, type LetterNarrative } from "@/lib/report-schema";
-import type { Report } from "@/lib/types";
+import type { ComplianceItem, Report } from "@/lib/types";
+import { complianceStatusOf, latestByReport } from "@/lib/compliance-status";
+import { Badge } from "@/components/ui/badge";
 import { fetchJson, useFetch } from "@/lib/use-fetch";
 import { ErrorNote, Skeleton, Spinner } from "@/components/ui/states";
 import { Bullets, H, LegacyReportView, Stats, Txt } from "./legacy-report-view";
@@ -39,7 +41,8 @@ function LetterView({ id, report }: { id: string; report: Report }) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [wordBusy, setWordBusy] = useState(false);
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
+  const compliance = useFetch<ComplianceItem[]>("/api/compliance");
+  const latestSent = latestByReport(compliance.data).get(id) ?? null;
 
   // Reset if the report is reloaded with different saved content.
   useEffect(() => {
@@ -95,7 +98,7 @@ function LetterView({ id, report }: { id: string; report: Report }) {
     setSaveError(null);
     try {
       await fetchJson("/api/compliance", { method: "POST", body: JSON.stringify({ reportId: id, narrative: n, options: opts }) });
-      setSent(true);
+      compliance.reload();
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -151,9 +154,11 @@ function LetterView({ id, report }: { id: string; report: Report }) {
             <button className="btn btn-secondary btn-sm" onClick={sendToCompliance} disabled={sending} title="Send this letter to the Compliance tab as a Word file for review">
               {sending ? <Spinner /> : <ShieldCheck className="size-4" />} Send to compliance
             </button>
-            {sent && (
-              <Link href="/compliance" className="text-sm text-up underline">
-                Sent. Open Compliance
+            {latestSent && (
+              <Link href="/compliance" title={`Sent to compliance ${fmtDate(latestSent.createdAt)}. Click to open the Compliance tab.`}>
+                <Badge tone={complianceStatusOf(latestSent.status).tone}>
+                  <ShieldCheck className="size-3" /> {complianceStatusOf(latestSent.status).label}
+                </Badge>
               </Link>
             )}
             <button className="btn btn-primary btn-sm" onClick={save} disabled={!dirty || saving}>
