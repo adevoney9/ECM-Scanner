@@ -296,6 +296,14 @@ export async function buildReportDocx(input: {
       : []),
     new Paragraph({ keepNext: true, keepLines: true, spacing: { after: 0, line: leading }, children: runs(m.signature.name, { ...body, bold: true }) }),
     new Paragraph({ spacing: { after: 0, line: leading }, children: runs(m.signature.title, body) }),
+    ...(m.signature.email
+      ? [
+          new Paragraph({
+            spacing: { after: 0, line: leading },
+            children: [new ExternalHyperlink({ link: `mailto:${m.signature.email}`, children: [new TextRun({ text: m.signature.email, font: FONT, size: base, color: brand, underline: { type: UnderlineType.SINGLE } })] })],
+          }),
+        ]
+      : []),
   );
 
   if (m.appendix) children.push(...appendixChildren(m.appendix, m, small, leading));

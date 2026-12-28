@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { downloadReportDocx } from "@/lib/download-docx";
 import { ArrowLeft, FileDown, Pencil, Printer, RefreshCw, Save, ShieldCheck, SlidersHorizontal } from "lucide-react";
-import { FIRM, SIGNATURE_FONT_CSS, signatureFor } from "@/lib/firm";
+import { FIRM, SIGNATURE_FONT_CSS, signatureFor, signerEmail } from "@/lib/firm";
 import { fmtDate, fmtNumber } from "@/lib/format";
 import { letterTexts, longDate, money, num, salutation, stripCredentials } from "@/lib/report-letter";
 import { DEFAULT_OPTIONS, THEMES, type ReportOptions } from "@/lib/report-options";
@@ -309,6 +309,13 @@ function LetterView({ id, report }: { id: string; report: Report }) {
                     <>
                       <p className="font-bold">{fromName}</p>
                       <p>{fromTitle}</p>
+                      {signerEmail(fromName) && (
+                        <p>
+                          <a href={`mailto:${signerEmail(fromName)}`} className="underline" style={{ color: theme.brand }}>
+                            {signerEmail(fromName)}
+                          </a>
+                        </p>
+                      )}
                     </>
                   )}
                 </div>
@@ -351,7 +358,7 @@ function Appendix({ d, opts, show }: { d: Report["data"]; opts: ReportOptions; s
         <Stats
           items={[
             ["Market cap", money(d.market.marketCap)],
-            ["Cash & equivalents", money(d.liquidity.cash), d.liquidity.cashAsOf ? `as of ${fmtDate(d.liquidity.cashAsOf)}` : undefined],
+            ["Cash & investments", money(d.liquidity.cash), d.liquidity.cashAsOf ? `as of ${fmtDate(d.liquidity.cashAsOf)}` : undefined],
             ["Quarterly cash burn", d.liquidity.cashFlowPositive ? "Cash-flow positive" : money(d.liquidity.quarterlyBurn)],
             ["Est. runway", d.liquidity.cashFlowPositive ? DASH : d.liquidity.runwayMonths != null ? `${fmtNumber(d.liquidity.runwayMonths, 1)} months` : DASH, "cash ÷ operating burn"],
             ["Shares outstanding", num(d.market.sharesOutstanding)],

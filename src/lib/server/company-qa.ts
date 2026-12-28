@@ -169,7 +169,7 @@ export async function askAboutCompany(tickerInput: string, question: string, his
     `Company: ${company.name} (${match.ticker}), CIK ${company.cik}${company.sicDescription ? `, industry: ${company.sicDescription}` : ""}.`,
     m
       ? [
-          fact("Cash and equivalents", m.cash),
+          fact("Cash and investments (cash + short-term investments + marketable securities)", m.cash),
           fact("Shares outstanding", m.sharesOutstanding),
           fact("Public float", m.publicFloat),
           m.runwayMonths != null ? `Estimated cash runway: ${m.runwayMonths.toFixed(1)} months` : null,

@@ -325,14 +325,75 @@ const toFact = (p: FactPoint | null): FactValue | null =>
     ? { value: p.val, asOf: p.end, form: p.form ?? null, filed: p.filed ?? null }
     : null;
 
+// Liquidity = cash + short-term investments + marketable securities. Companies tag these differently: some report one
+// combined figure, many report them as separate lines, so the parts are added up when there is no combined figure.
+const CASH_COMBINED = "CashCashEquivalentsAndShortTermInvestments";
+const CASH_ONLY = ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"];
+const SHORT_TERM_INVESTMENTS = ["ShortTermInvestments"];
+const MARKETABLE_CURRENT = ["MarketableSecuritiesCurrent", "AvailableForSaleSecuritiesDebtSecuritiesCurrent", "AvailableForSaleSecuritiesCurrent"];
+// Totals that already include any long-term portion (so the long-term line is not added on top).
+const MARKETABLE_TOTAL = ["AvailableForSaleSecuritiesDebtSecurities", "AvailableForSaleSecurities", "AvailableForSaleSecuritiesDebtMaturitiesSingleMaturityDate"];
+// AFS tags that, next to a short-term-investments line, normally describe the same holdings.
+const AFS_OVERLAP = ["AvailableForSaleSecuritiesDebtSecuritiesCurrent", "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent", "AvailableForSaleSecuritiesDebtSecurities", "AvailableForSaleSecurities", "AvailableForSaleSecuritiesCurrent"];
+const MARKETABLE_NONCURRENT = ["MarketableSecuritiesNoncurrent", "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent"];
+
+/** The value of the first listed concept reported for exactly this balance-sheet date (newest filing wins). */
+function instantAt(facts: CompanyFacts, concepts: string[], end: string, annualOnly = false): number | null {
+  for (const c of concepts) {
+    let best: FactPoint | null = null;
+    for (const p of facts.facts["us-gaap"]?.[c]?.units.USD ?? []) {
+      if (p.end !== end || p.start) continue;
+      if (annualOnly && !ANNUAL_FORM.test(p.form ?? "")) continue;
+      if (!best || (p.filed ?? "") > (best.filed ?? "")) best = p;
+    }
+    if (best) return best.val;
+  }
+  return null;
+}
+
+/** Cash plus investments at one balance-sheet date, with a plain-words breakdown. Null if no cash figure exists for that date. */
+function liquidityAt(facts: CompanyFacts, end: string, annualOnly = false): { value: number; parts: string } | null {
+  const combined = instantAt(facts, [CASH_COMBINED], end, annualOnly);
+  if (combined != null) return { value: combined, parts: "cash and short-term investments as reported" };
+  const cash = instantAt(facts, CASH_ONLY, end, annualOnly);
+  if (cash == null) return null;
+  const sti = instantAt(facts, SHORT_TERM_INVESTMENTS, end, annualOnly) ?? 0;
+  // Marketable securities. Where the company also reports "short-term investments", the available-for-sale (AFS) tags usually
+  // describe those same holdings, so only the dedicated marketable-securities lines (or, if nothing else is tagged, the AFS
+  // total) are added; otherwise the AFS tags are the investments.
+  let marketable: number;
+  if (sti > 0) {
+    marketable = (instantAt(facts, ["MarketableSecuritiesCurrent"], end, annualOnly) ?? 0) + (instantAt(facts, ["MarketableSecuritiesNoncurrent"], end, annualOnly) ?? 0);
+    if (marketable === 0 && instantAt(facts, AFS_OVERLAP, end, annualOnly) == null) {
+      marketable = instantAt(facts, ["AvailableForSaleSecuritiesDebtMaturitiesSingleMaturityDate"], end, annualOnly) ?? 0;
+    }
+  } else {
+    const current = instantAt(facts, MARKETABLE_CURRENT, end, annualOnly);
+    const noncurrent = instantAt(facts, MARKETABLE_NONCURRENT, end, annualOnly);
+    marketable = current != null || noncurrent != null ? (current ?? 0) + (noncurrent ?? 0) : (instantAt(facts, MARKETABLE_TOTAL, end, annualOnly) ?? 0);
+  }
+  if (sti > 0 && Math.abs(marketable - sti) <= sti * 0.01) marketable = 0; // the same holding tagged twice
+  const m = (n: number) => `$${(n / 1e6).toFixed(1)}M`;
+  const parts = [`cash ${m(cash)}`, sti ? `short-term investments ${m(sti)}` : "", marketable ? `marketable securities ${m(marketable)}` : ""]
+    .filter(Boolean)
+    .join(" + ");
+  return { value: cash + sti + marketable, parts };
+}
+
+/** The newest balance-sheet date on which any cash concept is reported. */
+function latestCashDate(facts: CompanyFacts): string | null {
+  const ends = [CASH_COMBINED, ...CASH_ONLY].flatMap((c) => (facts.facts["us-gaap"]?.[c]?.units.USD ?? []).filter((p) => !p.start).map((p) => p.end));
+  return ends.length ? ends.reduce((a, b) => (a > b ? a : b)) : null;
+}
+
 function buildMetrics(facts: CompanyFacts): EdgarMetrics {
-  const cashPoint = latest(
-    points(facts, "us-gaap", [
-      "CashCashEquivalentsAndShortTermInvestments",
-      "CashAndCashEquivalentsAtCarryingValue",
-      "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
-    ]),
-  );
+  const cashEnd = latestCashDate(facts);
+  const liquidity = cashEnd ? liquidityAt(facts, cashEnd) : null;
+  // The filing that reported that date's cash, for the form / filed-date fields.
+  const source = cashEnd
+    ? latest([CASH_COMBINED, ...CASH_ONLY].flatMap((c) => facts.facts["us-gaap"]?.[c]?.units.USD ?? []).filter((p) => p.end === cashEnd && !p.start))
+    : null;
+  const cashPoint: FactPoint | null = liquidity && cashEnd ? { end: cashEnd, val: liquidity.value, form: source?.form, filed: source?.filed } : null;
   const cash = toFact(cashPoint) ? cashPoint : null;
   // Operating cash flow is reported year-to-date; normalise to a monthly rate.
   const ocfPoint = latest(
@@ -352,6 +413,7 @@ function buildMetrics(facts: CompanyFacts): EdgarMetrics {
     publicFloat: toFact(latest(points(facts, "dei", ["EntityPublicFloat"]))),
     sharesOutstanding: toFact(latest(points(facts, "dei", ["EntityCommonStockSharesOutstanding"], "shares"))),
     cash: toFact(cash),
+    cashBreakdown: cash ? (liquidity?.parts ?? null) : null,
     monthlyOperatingBurn: monthlyBurn,
     burnPeriod: ocf?.start ? { start: ocf.start, end: ocf.end } : null,
     runwayMonths: runway,
@@ -436,11 +498,6 @@ export async function getFinancialHistory(cikInput: string, years = 4): Promise<
     "ProceedsFromConvertibleNotesPayable",
     "ProceedsFromNotesPayable",
   ]);
-  const cash = annualInstants(facts, [
-    "CashCashEquivalentsAndShortTermInvestments",
-    "CashAndCashEquivalentsAtCarryingValue",
-    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
-  ]);
   const deficit = annualInstants(facts, ["RetainedEarningsAccumulatedDeficit"]);
 
   const ends = [...new Set([...revenue.keys(), ...netIncome.keys(), ...ocf.keys()])].sort().reverse().slice(0, years);
@@ -451,7 +508,7 @@ export async function getFinancialHistory(cikInput: string, years = 4): Promise<
     operatingCashFlow: ocf.get(end) ?? null,
     equityProceeds: equity.get(end) ?? null,
     debtProceeds: debt.get(end) ?? null,
-    cash: cash.get(end) ?? null,
+    cash: liquidityAt(facts, end, true)?.value ?? null,
     accumulatedDeficit: deficit.get(end) ?? null,
   }));
 }
@@ -481,7 +538,7 @@ export async function getCompany(tickerOrCik: string): Promise<EdgarCompany> {
     cik = match.cik;
   }
 
-  return cached(`sec:company:${cik}`, 10 * 60_000, async () => {
+  return cached(`sec:company:v2:${cik}`, 10 * 60_000, async () => {
     const [sub, facts] = await Promise.all([
       secJson<Submissions>(`https://data.sec.gov/submissions/CIK${cik}.json`),
       // Some registrants (e.g. new or foreign filers) have no XBRL facts.

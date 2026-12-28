@@ -182,6 +182,8 @@ export interface FactValue {
 }
 
 export interface EdgarMetrics {
+  /** What the cash figure is made of, e.g. "cash $35.9M + short-term investments $24.0M + marketable securities $20.3M". */
+  cashBreakdown?: string | null;
   publicFloat: FactValue | null; // from the 10-K cover page (dei)
   sharesOutstanding: FactValue | null;
   cash: FactValue | null;

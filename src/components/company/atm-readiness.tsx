@@ -19,7 +19,7 @@ export function AtmReadiness({ summary, edgar }: { summary?: AssetSummary; edgar
   const babyShelf = publicFloat != null && publicFloat < BABY_SHELF_THRESHOLD;
 
   const cash = m?.cash?.value ?? summary?.totalCash ?? null;
-  const cashHint = m?.cash ? `XBRL as of ${fmtDate(m.cash.asOf)}` : summary?.totalCash != null ? "Yahoo Finance" : undefined;
+  const cashHint = m?.cash ? `${m.cashBreakdown ? `${m.cashBreakdown}, ` : ""}as of ${fmtDate(m.cash.asOf)}` : summary?.totalCash != null ? "Yahoo Finance" : undefined;
 
   const burn = m?.monthlyOperatingBurn ?? null;
   const runway = m?.runwayMonths ?? null;
@@ -56,7 +56,7 @@ export function AtmReadiness({ summary, edgar }: { summary?: AssetSummary; edgar
         value={fmtMoneyCompact(avgDollarVolume)}
         hint={avgDollarVolume == null ? undefined : "Avg volume × current price"}
       />
-      <Metric label="Cash & ST investments" value={fmtMoneyCompact(cash)} hint={cashHint} />
+      <Metric label="Cash & investments" value={fmtMoneyCompact(cash)} hint={cashHint} />
       <Metric
         label="Monthly op. burn"
         value={burn === 0 ? "Positive" : fmtMoneyCompact(burn)}
