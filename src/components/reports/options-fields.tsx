@@ -1,6 +1,6 @@
 "use client";
 
-import { FIRM } from "@/lib/firm";
+import { FIRM, SIGNERS } from "@/lib/firm";
 import { BLOCKS, SECTIONS, THEMES, type ReportOptions } from "@/lib/report-options";
 
 export type SetOption = <K extends keyof ReportOptions>(key: K, value: ReportOptions[K]) => void;
@@ -26,6 +26,25 @@ export function RecipientFields({ o, set }: { o: ReportOptions; set: SetOption }
       </Field>
       <Field label="Their address (one line per row)" hint="Blank = the company's address from Yahoo Finance.">
         <textarea className="input" rows={3} value={o.recipientAddress} onChange={(e) => set("recipientAddress", e.target.value)} />
+      </Field>
+      <Field label="Sent by" hint={`Fills in the name and title. Blank = ${FIRM.signatory}.`}>
+        <select
+          className="input"
+          value={SIGNERS.find((s) => s.name === (o.fromName || FIRM.signatory))?.name ?? ""}
+          onChange={(e) => {
+            const s = SIGNERS.find((x) => x.name === e.target.value);
+            if (!s) return;
+            set("fromName", s.name);
+            set("fromTitle", s.title);
+          }}
+        >
+          {SIGNERS.map((s) => (
+            <option key={s.name} value={s.name}>
+              {s.name}, {s.title}
+            </option>
+          ))}
+          {!SIGNERS.some((s) => s.name === (o.fromName || FIRM.signatory)) && <option value="">Other (typed below)</option>}
+        </select>
       </Field>
       <Field label="Signed by" hint={`Blank = ${FIRM.signatory}`}>
         <input className="input" value={o.fromName} onChange={(e) => set("fromName", e.target.value)} placeholder={FIRM.signatory} />

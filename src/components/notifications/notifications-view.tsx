@@ -148,7 +148,7 @@ export function NotificationsView() {
         actions={
           <>
             <button className="btn btn-primary" onClick={exportSelected} disabled={selected.size === 0 || exporting}>
-              {exporting ? <Spinner /> : <Download className="size-4" />} {exporting ? "Building Excel (up to a minute)…" : `Export to Excel (${selected.size})`}
+              {exporting ? <Spinner /> : <Download className="size-4" />} {exporting ? "Building Excel (a few minutes for large lists)…" : `Export to Excel (${selected.size})`}
             </button>
             <button className="btn btn-secondary" onClick={markAllSeen} disabled={!unseen?.total}>
               Mark all seen

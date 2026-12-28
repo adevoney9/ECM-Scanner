@@ -1,4 +1,4 @@
-import { FIRM } from "@/lib/firm";
+import { FIRM, signatureFor } from "@/lib/firm";
 import { fmtCompact, fmtDate, fmtMoneyCompact, fmtNumber } from "@/lib/format";
 import { THEMES, type ReportOptions } from "@/lib/report-options";
 import type { LetterNarrative } from "@/lib/report-schema";
@@ -99,7 +99,7 @@ export interface LetterModel {
   sections: LetterSection[];
   nextStepsHeading: string;
   closingParagraphs: string[];
-  signature: { sincerely: string; name: string; title: string };
+  signature: { sincerely: string; name: string; title: string; script: string | null };
   appendix: LetterAppendix | null;
   /** Either hand-written text, or the list of filings (to be shown as links) followed by the market-data date. */
   sources: { text: string } | { items: { label: string; url: string; partial: boolean }[]; marketDataAsOf: string };
@@ -191,7 +191,7 @@ export function buildLetterModel(d: ReportData, n: LetterNarrative, opts: Report
     sections,
     nextStepsHeading: ov("h3", "Next Steps"),
     closingParagraphs: [n.nextSteps, n.closing].filter(Boolean),
-    signature: { sincerely: ov("sincerely", "Sincerely,"), name: t.fromName, title: t.fromTitle },
+    signature: { sincerely: ov("sincerely", "Sincerely,"), name: t.fromName, title: t.fromTitle, script: signatureFor(t.fromName) },
     appendix,
     sources:
       n.custom?.sources != null

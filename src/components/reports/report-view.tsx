@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { downloadReportDocx } from "@/lib/download-docx";
 import { ArrowLeft, FileDown, Pencil, Printer, RefreshCw, Save, SlidersHorizontal } from "lucide-react";
-import { FIRM } from "@/lib/firm";
+import { FIRM, SIGNATURE_FONT_CSS, signatureFor } from "@/lib/firm";
 import { fmtDate, fmtNumber } from "@/lib/format";
 import { letterTexts, longDate, money, num, salutation, stripCredentials } from "@/lib/report-letter";
 import { DEFAULT_OPTIONS, THEMES, type ReportOptions } from "@/lib/report-options";
@@ -268,7 +268,13 @@ function LetterView({ id, report }: { id: string; report: Report }) {
 
                 <div className="mt-4 break-inside-avoid">
                   <div>{ed("sincerely", "Sincerely,")}</div>
-                  <div className="h-14" />
+                  <div className="flex h-14 items-end">
+                    {signatureFor(fromName) && (
+                      <span className="pb-1 text-[32px] leading-none" style={{ fontFamily: SIGNATURE_FONT_CSS, color: theme.brand }}>
+                        {signatureFor(fromName)}
+                      </span>
+                    )}
+                  </div>
                   {editing ? (
                     <div className="space-y-1">
                       <input className={`${boxCls} font-bold`} value={fromName} onChange={(e) => setOv("fromName", e.target.value)} />

@@ -20,7 +20,7 @@ import {
   type IBorderOptions,
   type ParagraphChild,
 } from "docx";
-import { FIRM } from "@/lib/firm";
+import { FIRM, SIGNATURE_FONT_WORD } from "@/lib/firm";
 import { buildLetterModel, type LetterAppendix, type LetterModel } from "@/lib/report-letter";
 import type { ReportOptions } from "@/lib/report-options";
 import type { LetterNarrative } from "@/lib/report-schema";
@@ -282,7 +282,18 @@ export async function buildReportDocx(input: {
   m.closingParagraphs.forEach((t) => children.push(para(t)));
 
   children.push(
-    new Paragraph({ keepNext: true, keepLines: true, spacing: { before: px(16), after: px(44), line: leading }, children: runs(m.signature.sincerely, body) }),
+    new Paragraph({ keepNext: true, keepLines: true, spacing: { before: px(16), after: m.signature.script ? 0 : px(44), line: leading }, children: runs(m.signature.sincerely, body) }),
+    ...(m.signature.script
+      ? [
+          // Typed script signature in the space above the name.
+          new Paragraph({
+            keepNext: true,
+            keepLines: true,
+            spacing: { before: px(4), after: px(8), line: px(40), lineRule: "exact" },
+            children: [new TextRun({ text: m.signature.script, font: SIGNATURE_FONT_WORD, size: 56, color: brand })],
+          }),
+        ]
+      : []),
     new Paragraph({ keepNext: true, keepLines: true, spacing: { after: 0, line: leading }, children: runs(m.signature.name, { ...body, bold: true }) }),
     new Paragraph({ spacing: { after: 0, line: leading }, children: runs(m.signature.title, body) }),
   );

@@ -8,8 +8,11 @@ import { rangePosition } from "@/lib/range";
 import { getQuotes } from "@/lib/server/yahoo";
 import type { EdgarCompany, FilingEvent, QuoteLite } from "@/lib/types";
 
-// Each company needs ~4 SEC requests (throttled to 8/s), so keep batches to what finishes in about a minute.
-const Body = z.object({ ids: z.array(z.string()).min(1).max(100) });
+// Each company needs ~4 SEC requests (throttled to 8/s); companies are read a few at a time so 200 finish in a few minutes.
+export const maxDuration = 300;
+const MAX_EXPORT = 200;
+const PARALLEL = 4;
+const Body = z.object({ ids: z.array(z.string()).min(1).max(MAX_EXPORT) });
 
 const SHEETS: Record<AtmStatus, string> = {
   has: "Has ATM agent",
@@ -36,7 +39,7 @@ export function POST(req: Request) {
     }
 
     const rows: Record<AtmStatus, Row[]> = { has: [], none: [], unclear: [] };
-    for (const [cik, filings] of byCik) {
+    const processCompany = async (cik: string, filings: FilingEvent[]) => {
       const first = filings[0];
       const company: EdgarCompany | null = await getCompany(cik).catch(() => null);
       let atm = await findAtmStatus(cik);
@@ -52,7 +55,13 @@ export function POST(req: Request) {
       }
       const ticker = first.ticker ?? company?.tickers[0] ?? null;
       rows[atm.status].push(toRow(filings, company, ticker ? quotes.get(ticker.toUpperCase()) : undefined, atm));
-    }
+    };
+    const queue = [...byCik];
+    await Promise.all(
+      Array.from({ length: Math.min(PARALLEL, queue.length) }, async () => {
+        for (let next = queue.shift(); next; next = queue.shift()) await processCompany(next[0], next[1]);
+      }),
+    );
     for (const list of Object.values(rows)) list.sort((a, b) => (b.marketCap ?? 0) - (a.marketCap ?? 0));
 
     const wb = new ExcelJS.Workbook();
