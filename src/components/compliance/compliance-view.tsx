@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { Download, FilePlus2, MessageSquare, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { fmtDate, fmtRelative } from "@/lib/format";
@@ -235,7 +236,17 @@ function ItemRow({
   return (
     <li className="py-3 text-sm">
       <div className="flex flex-wrap items-center gap-3">
-        {i.ticker && <span className="w-16 shrink-0 font-mono font-semibold">{i.ticker}</span>}
+        {i.ticker && (
+          <Link
+            href={`/companies/${encodeURIComponent(i.ticker)}?from=/compliance`}
+            target="_blank"
+            rel="noopener"
+            title={`Open the ${i.ticker} company page in a new tab`}
+            className="w-16 shrink-0 font-mono font-semibold hover:text-info hover:underline"
+          >
+            {i.ticker}
+          </Link>
+        )}
         <div className="min-w-0 flex-1">
           <button className="truncate text-left font-semibold hover:text-info" onClick={() => setOpen((o) => !o)}>
             {i.title}

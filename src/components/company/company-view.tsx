@@ -80,7 +80,12 @@ export function CompanyView({ ticker: rawTicker }: { ticker: string }) {
 
   // Where the "back" link goes: the page that sent you here (only known in-app pages), otherwise the pipeline.
   const from = useSearchParams().get("from");
-  const back = from === "/enrich" ? { href: "/enrich", label: "Upload & Enrich" } : { href: "/pipeline", label: "Pipeline" };
+  const back =
+    from === "/enrich"
+      ? { href: "/enrich", label: "Upload & Enrich" }
+      : from === "/compliance"
+        ? { href: "/compliance", label: "Compliance" }
+        : { href: "/pipeline", label: "Pipeline" };
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-6 p-6 lg:p-8">
