@@ -11,7 +11,7 @@ import {
   pendingEnrichRows,
   saveEnrichRows,
 } from "./db";
-import { getCompanyProfile, getMetrics } from "./edgar";
+import { getCompanyProfile, getMetrics, latest424b5Date } from "./edgar";
 import { UserFacingError } from "./http";
 import { resolve, type Resolved } from "./sheet-enrich";
 import { getQuotes } from "./yahoo";
@@ -62,9 +62,13 @@ export async function processEnrichList(listId: string): Promise<{ pending: numb
 
   // 3. SEC financials and profile, once per company.
   const found = matched.filter((m): m is typeof m & { r: Resolved } => !!m.r && "cik" in m.r);
-  const sec = new Map<string, { metrics: Awaited<ReturnType<typeof getMetrics>>; profile: Awaited<ReturnType<typeof getCompanyProfile>> | null }>();
+  const sec = new Map<string, { metrics: Awaited<ReturnType<typeof getMetrics>>; profile: Awaited<ReturnType<typeof getCompanyProfile>> | null; last424b5: string | null | undefined }>();
   await mapLimit([...new Set(found.map((m) => m.r.cik))], SEC_CONCURRENCY, async (cik) => {
-    sec.set(cik, { metrics: await getMetrics(cik).catch(() => null), profile: await getCompanyProfile(cik).catch(() => null) });
+    sec.set(cik, {
+      metrics: await getMetrics(cik).catch(() => null),
+      profile: await getCompanyProfile(cik).catch(() => null),
+      last424b5: await latest424b5Date(cik).catch(() => undefined),
+    });
   });
 
   const now = new Date().toISOString();
@@ -73,7 +77,7 @@ export async function processEnrichList(listId: string): Promise<{ pending: numb
     matched.map(({ row, r, error }) => {
       if (error) return { idx: row.idx, status: "error" as const, miss: `Lookup failed: ${error}`, data: null };
       if (!r || "miss" in r) return { idx: row.idx, status: "done" as const, miss: r && "miss" in r ? r.miss : "Not matched", data: null };
-      const { metrics: m, profile: p } = sec.get(r.cik)!;
+      const { metrics: m, profile: p, last424b5 } = sec.get(r.cik)!;
       const q = r.ticker ? quotes.get(r.ticker.toUpperCase()) : undefined;
       const burn = m?.monthlyOperatingBurn;
       const data: EnrichedCompany = {
@@ -97,11 +101,35 @@ export async function processEnrichList(listId: string): Promise<{ pending: numb
         avgVolume: q?.avgVolume ?? null,
         avgDollarVolume: q?.avgVolume != null && q.price != null ? Math.round(q.avgVolume * q.price) : null,
         asOf: now,
+        last424b5,
       };
       return { idx: row.idx, status: "done" as const, miss: null, data };
     }),
   );
   return { pending: await countPendingEnrichRows(listId) };
+}
+
+/**
+ * Lists looked up before the 424B5 date was kept have none saved. This fills it in for a few companies per call
+ * (from EDGAR's filing index, no Claude tokens) and returns how many still need it.
+ */
+export async function fill424b5(listId: string): Promise<{ pending: number }> {
+  const list = await getEnrichList(listId);
+  if (!list) throw new UserFacingError("List not found.", 404);
+  const missing = (await getEnrichRows(listId, list.column)).filter((r) => r.data && r.data.last424b5 === undefined);
+  const batch = missing.slice(0, 10);
+  const results = (
+    await mapLimit(batch, SEC_CONCURRENCY, async (r) => {
+      try {
+        const last = await latest424b5Date(r.data!.cik);
+        return { idx: r.idx, status: r.status === "error" ? ("error" as const) : ("done" as const), miss: r.miss, data: { ...r.data!, last424b5: last } };
+      } catch {
+        return null; // SEC hiccup: stays missing and is retried
+      }
+    })
+  ).filter((x): x is NonNullable<typeof x> => !!x);
+  await saveEnrichRows(listId, results);
+  return { pending: Math.max(0, missing.length - results.length) };
 }
 
 // ---------- Excel download (only when asked for) ----------

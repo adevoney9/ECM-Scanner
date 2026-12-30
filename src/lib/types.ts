@@ -432,6 +432,8 @@ export interface EnrichedCompany {
   avgDollarVolume: number | null;
   /** When the market data was pulled. */
   asOf: string;
+  /** Date of its latest 424B5 prospectus supplement; null = none found; missing = not checked yet. */
+  last424b5?: string | null;
 }
 
 export interface EnrichListSummary {

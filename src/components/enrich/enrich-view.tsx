@@ -256,6 +256,8 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
   const [showMisses, setShowMisses] = useState(true);
   const [hideInPipeline, setHideInPipeline] = useState(false);
   const [hidePositive, setHidePositive] = useState(false);
+  const [hide424, setHide424] = useState(false);
+  const [checking424, setChecking424] = useState(false);
   const [minPriceText, setMinPriceText] = useState("");
   const minPrice = Number(minPriceText) > 0 ? Number(minPriceText) : 0;
   const pipeline = useFetch<Prospect[]>("/api/prospects");
@@ -274,6 +276,32 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
     const t = setTimeout(() => setRun((n) => n + 1), 0);
     return () => clearTimeout(t);
   }, [hasPending]);
+
+  // Ticking "hide 424B5" on a list made before the date was kept: fill it in (a few companies at a time) and reload.
+  useEffect(() => {
+    if (!hide424 || missing424 === 0 || hasPending) return;
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      setChecking424(true);
+      try {
+        let pending = 1;
+        while (pending > 0 && !cancelled) {
+          pending = (await fetchJson<{ pending: number }>(`/api/enrich/lists/${id}/filings`, { method: "POST" })).pending;
+          if (!cancelled) detail.reload();
+        }
+      } catch {
+        /* the box still works for the companies that were checked */
+      } finally {
+        if (!cancelled) setChecking424(false);
+      }
+    }, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+    // Restart only when the box is toggled or the list changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hide424, id, hasPending]);
 
   // Look up a few companies at a time until none are pending, refreshing the list as each batch lands.
   useEffect(() => {
@@ -308,11 +336,20 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
   const pipelineCiks = useMemo(() => new Set((pipeline.data ?? []).map((p) => p.cik).filter(Boolean)), [pipeline.data]);
   const inPipeline = (r: EnrichRowView): boolean =>
     !!r.data && ((!!r.data.ticker && pipelineTickers.has(r.data.ticker.toUpperCase())) || (!!r.data.cik && pipelineCiks.has(r.data.cik)));
+  // A 424B5 filed in the last 12 months (the date is saved with each company; older lists get it filled in when the box is ticked).
+  const since = useMemo(() => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() - 1);
+    return d.toISOString().slice(0, 10);
+  }, []);
+  const filed424b5Recently = (r: EnrichRowView): boolean => !!r.data?.last424b5 && r.data.last424b5 >= since;
+  const missing424 = (rows ?? []).filter((r) => r.data && r.data.last424b5 === undefined).length;
+  const count424 = (rows ?? []).filter(filed424b5Recently).length;
   const positiveCount = (rows ?? []).filter((r) => r.data?.cashFlowPositive).length;
   const inPipelineCount = (rows ?? []).filter(inPipeline).length;
 
   const view = useMemo(() => {
-    const list = (rows ?? []).filter((r) => (showMisses || r.data) && !(hideInPipeline && inPipeline(r)) && !(hidePositive && r.data?.cashFlowPositive) && !(minPrice > 0 && r.data && !(r.data.price != null && r.data.price >= minPrice)));
+    const list = (rows ?? []).filter((r) => (showMisses || r.data) && !(hideInPipeline && inPipeline(r)) && !(hidePositive && r.data?.cashFlowPositive) && !(hide424 && filed424b5Recently(r)) && !(minPrice > 0 && r.data && !(r.data.price != null && r.data.price >= minPrice)));
     if (sort === "order") return list;
     const keyOf = (r: EnrichRowView): number | null => {
       const d = r.data;
@@ -332,7 +369,7 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
       return ascending ? x - y : y - x;
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, sort, showMisses, hideInPipeline, hidePositive, minPrice, pipelineTickers, pipelineCiks]);
+  }, [rows, sort, showMisses, hideInPipeline, hidePositive, hide424, minPrice, pipelineTickers, pipelineCiks]);
 
   async function download() {
     setWorking("export");
@@ -462,6 +499,11 @@ function ListPanel({ id, onChanged, onDeleted }: { id: string; onChanged: () => 
         <label className="flex items-center gap-1.5" title="Leaves out companies that are already in your pipeline (either one), so you don't review them twice. The Excel file and Add to pipeline are not affected.">
           <input type="checkbox" checked={hideInPipeline} onChange={(e) => setHideInPipeline(e.target.checked)} disabled={!pipeline.data} />
           Hide companies already in the pipeline{pipeline.data ? ` (${inPipelineCount})` : ""}
+        </label>
+        <label className="flex items-center gap-1.5" title="Leaves out companies that filed a 424B5 prospectus supplement (the usual ATM filing) in the last 12 months. The Excel file and Add to pipeline are not affected.">
+          <input type="checkbox" checked={hide424} onChange={(e) => setHide424(e.target.checked)} />
+          Hide 424B5 filed in last 12 months{rows ? ` (${count424}${checking424 && missing424 ? "+" : ""})` : ""}
+          {checking424 && <Spinner />}
         </label>
         <label className="flex items-center gap-1.5" title="Leaves out companies that are cash-flow positive (not burning cash, so no runway to worry about). The Excel file and Add to pipeline are not affected.">
           <input type="checkbox" checked={hidePositive} onChange={(e) => setHidePositive(e.target.checked)} />
