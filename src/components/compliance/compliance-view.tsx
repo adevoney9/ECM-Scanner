@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { Download, Eye, FilePlus2, MessageSquare, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { Download, Eye, FilePlus2, FileText, MessageSquare, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { fmtDate, fmtRelative } from "@/lib/format";
 import type { ComplianceComment, ComplianceItem, ComplianceStatus, ReportSummary } from "@/lib/types";
 import { fetchJson, useFetch } from "@/lib/use-fetch";
@@ -268,9 +268,14 @@ function ItemRow({
           <MessageSquare className="size-4" /> Notes{thread.length ? ` (${thread.length})` : ""}
         </button>
         {i.reportId ? (
-          <Link className="btn btn-secondary btn-sm" href={`/reports/${i.reportId}`} target="_blank" rel="noopener" title="Open the report in the app, like on the Reports page (shows its current wording)">
-            <Eye className="size-4" /> View
-          </Link>
+          <>
+            <Link className="btn btn-secondary btn-sm" href={`/reports/${i.reportId}`} target="_blank" rel="noopener" title="Open the report in the app, like on the Reports page (shows its current wording)">
+              <Eye className="size-4" /> View
+            </Link>
+            <Link className="btn btn-secondary btn-sm" href={`/reports/${i.reportId}?print=1`} target="_blank" rel="noopener" title='Opens the report and the print box: choose "Save as PDF" as the printer (uses the report&apos;s current wording)'>
+              <FileText className="size-4" /> PDF
+            </Link>
+          </>
         ) : i.fileName.toLowerCase().endsWith(".pdf") ? (
           <a className="btn btn-secondary btn-sm" href={`/api/compliance/${i.id}/file?inline=1`} target="_blank" rel="noopener" title="Open the PDF in a new tab">
             <Eye className="size-4" /> View

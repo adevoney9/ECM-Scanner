@@ -23,6 +23,13 @@ const DASH = "—";
 
 export function ReportView({ id }: { id: string }) {
   const { data: report, error } = useFetch<Report>(`/api/reports/${id}`);
+  // "?print=1" (the Compliance tab's PDF button) opens the print box once the letter is on screen: choose "Save as PDF".
+  const loaded = !!report;
+  useEffect(() => {
+    if (!loaded || new URLSearchParams(window.location.search).get("print") !== "1") return;
+    const t = setTimeout(() => window.print(), 900); // let the logo and fonts load first
+    return () => clearTimeout(t);
+  }, [loaded]);
   if (error) return <div className="p-8"><ErrorNote error={error} /></div>;
   if (!report) return <Skeleton className="m-8 h-[700px]" />;
   // Reports saved before the letter format keep their original layout.
