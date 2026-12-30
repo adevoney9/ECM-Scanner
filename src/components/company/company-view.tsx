@@ -12,6 +12,7 @@ import { NewsFeed } from "@/components/dashboard/news-feed";
 import { AddProspectDialog } from "@/components/pipeline/add-prospect-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { RangeGauge } from "@/components/ui/range-gauge";
 import { Empty, ErrorNote, Skeleton } from "@/components/ui/states";
 import { AnalysisCard } from "./analysis-card";
 import { AskPanel } from "./ask-panel";
@@ -151,6 +152,24 @@ export function CompanyView({ ticker: rawTicker }: { ticker: string }) {
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="min-w-0 space-y-6">
           <Card title="Price">
+            {s && s.fiftyTwoWeekLow != null && s.fiftyTwoWeekHigh != null && (
+              <div className="mb-4 flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
+                <div>
+                  <div className="text-xs text-faint">12-month low</div>
+                  <div className="font-semibold tabular-nums">{fmtPrice(s.fiftyTwoWeekLow, s.currency ?? "USD")}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-faint">12-month high</div>
+                  <div className="font-semibold tabular-nums">{fmtPrice(s.fiftyTwoWeekHigh, s.currency ?? "USD")}</div>
+                </div>
+                <div className="w-44">
+                  <div className="mb-0.5 text-xs text-faint" title="(price − low) ÷ (high − low): 0% = at the 12-month low, 100% = at the high">
+                    Position in 12-month range
+                  </div>
+                  <RangeGauge price={s.price} low={s.fiftyTwoWeekLow} high={s.fiftyTwoWeekHigh} className="w-full" />
+                </div>
+              </div>
+            )}
             <PriceChart symbol={ticker} defaultRange="1y" height={260} />
           </Card>
 
